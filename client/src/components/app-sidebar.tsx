@@ -20,18 +20,16 @@ import { usePathname } from "next/navigation";
 import {
   ArrowRight,
   ChevronDown,
-  Home,
-  History,
-  Layers,
   LogOut,
-  ArrowRightLeft,
-  Terminal,
-  ShieldCheck,
   Sparkles,
-  Store,
-  Wallet,
-  ListChevronsDownUpIcon,
 } from "lucide-react";
+import {
+  HomeIso,
+  MarketplaceIso,
+  MoreIso,
+  RunsIso,
+  TransactionsIso,
+} from "@/components/sidebar-iso-icons";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { authClient } from "@/lib/auth-client";
@@ -53,10 +51,14 @@ import {
 
 /** Collapsed by default under "More". */
 const MORE_LINKS = [
-  { label: "Wallet", href: "/space/wallet", icon: Wallet },
-  { label: "Creator space", href: "/space/creator", icon: Terminal },
-  { label: "Agents approval", href: "/space/approvals", icon: ShieldCheck },
+  { label: "Wallet", href: "/space/wallet" },
+  { label: "Creator space", href: "/space/creator" },
+  { label: "Agents approval", href: "/space/approvals" },
 ];
+
+/** Shared classes for the isometric nav icons (expanded + collapsed rail). */
+const ISO_ICON =
+  "size-6! text-neutral-700 dark:text-neutral-300 group-data-[collapsible=icon]:text-black dark:group-data-[collapsible=icon]:text-white";
 
 function CountBadge({
   count,
@@ -80,10 +82,10 @@ function CountBadge({
 }
 
 const NAV_LINKS = [
-  { label: "Home", href: "/space", icon: Home },
-  { label: "Marketplace", href: "/space/marketplace", icon: Store },
-  { label: "Recent Runs", href: "/space/runs", icon: History },
-  { label: "Transactions", href: "/space/transactions", icon: ArrowRightLeft },
+  { label: "Home", href: "/space", icon: HomeIso },
+  { label: "Marketplace", href: "/space/marketplace", icon: MarketplaceIso },
+  { label: "Recent Runs", href: "/space/runs", icon: RunsIso },
+  { label: "Transactions", href: "/space/transactions", icon: TransactionsIso },
 ];
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
@@ -226,10 +228,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       render={<Link href={href} />}
                       className="h-9 gap-2.5 rounded-lg px-3 text-[13px] font-medium text-black hover:bg-black/5 hover:text-black data-active:bg-black/[0.07] data-active:text-black dark:text-white dark:hover:text-white dark:hover:bg-white/10"
                     >
-                      <Icon
-                        className="size-4 text-neutral-600 group-data-[collapsible=icon]:size-5! group-data-[collapsible=icon]:text-black dark:group-data-[collapsible=icon]:text-white"
-                        strokeWidth={1.75}
-                      />
+                      <Icon className={ISO_ICON} />
                       <span>{label}</span>
                       {href === "/space/runs" && (
                         <ActiveRunsIndicator count={activeRuns.length} />
@@ -269,10 +268,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   onClick={() => setMoreOpen((v) => !v)}
                   className="h-9 cursor-pointer gap-2.5 rounded-lg px-3 text-[13px] font-medium text-black hover:bg-black/5 hover:text-black dark:text-white dark:hover:bg-white/10 dark:hover:text-white"
                 >
-                  <ListChevronsDownUpIcon
-                    className="size-4 text-neutral-600 group-data-[collapsible=icon]:size-5! group-data-[collapsible=icon]:text-black dark:group-data-[collapsible=icon]:text-white"
-                    strokeWidth={1.75}
-                  />
+                  <MoreIso className={ISO_ICON} />
                   <span>More</span>
                   <span className="ml-auto flex items-center gap-1.5 group-data-[collapsible=icon]:hidden">
                     {!moreOpen && (
@@ -288,7 +284,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                 </SidebarMenuButton>
                 {moreOpen && (
                   <ul className="mt-0.5 ml-5 flex flex-col gap-0.5 border-l border-dashed border-neutral-600 pl-2 group-data-[collapsible=icon]:hidden dark:border-neutral-700">
-                    {MORE_LINKS.map(({ label, href, icon: Icon }) => {
+                    {MORE_LINKS.map(({ label, href }) => {
                       const active =
                         pathname === href || pathname.startsWith(`${href}/`);
                       return (
@@ -301,11 +297,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                               active && "bg-black/[0.07] dark:bg-white/10",
                             )}
                           >
-                            <Icon
-                              className="size-4 text-neutral-600 group-data-[collapsible=icon]:size-5! group-data-[collapsible=icon]:text-black dark:group-data-[collapsible=icon]:text-white"
-                              strokeWidth={1.75}
-                            />
-                            <span>{label}</span>
+                            <span className="truncate">{label}</span>
                             {href === "/space/approvals" && (
                               <span
                                 className={cn(

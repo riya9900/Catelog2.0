@@ -5,7 +5,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
-import { ChevronDown, MessagesSquare, Trash2 } from "lucide-react";
+import { ChevronDown, Trash2 } from "lucide-react";
+import { ChatsIso, EmptyChatsIso } from "@/components/sidebar-iso-icons";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -57,7 +58,7 @@ export function ChatHistoryNav() {
         onClick={() => setOpen((v) => !v)}
         className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 text-[13px] font-medium text-black hover:bg-black/5 dark:text-white dark:hover:bg-white/10"
       >
-        <MessagesSquare className="size-4 text-neutral-600" strokeWidth={1.75} />
+        <ChatsIso className="size-6 text-neutral-700 dark:text-neutral-300" />
         <span>History Chats</span>
         <ChevronDown className={cn("ml-auto size-4 text-neutral-600 transition-transform", !open && "-rotate-90")} />
       </button>
@@ -80,7 +81,19 @@ export function ChatHistoryNav() {
 
           <div className="scrollbar-thin flex max-h-56 flex-col gap-0.5 overflow-y-auto">
             {chats === undefined && <p className="px-2 py-1 text-xs text-muted-foreground">Loading…</p>}
-            {chats?.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">No chats yet</p>}
+            {chats?.length === 0 && (
+              <div className="flex flex-col items-center justify-center gap-1 px-2 py-4 text-center">
+                <EmptyChatsIso
+                  grid={false}
+                  className="size-24 text-neutral-500 dark:text-neutral-400"
+                  strokeWidth={0.85}
+                />
+                <p className="text-xs font-medium text-foreground">No chats to load</p>
+                <p className="max-w-40 text-[11px] leading-snug text-muted-foreground">
+                  Start a conversation and it will show up here.
+                </p>
+              </div>
+            )}
             {chats?.map((c) => {
               const href = `/space/chat/${c.chatId}`;
               return (

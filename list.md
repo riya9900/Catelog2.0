@@ -1,6 +1,7 @@
 # Catelog 2.0 — Feature Roadmap
 
 Status legend: `[ ]` todo · `[~]` in progress · `[x]` done
+New: Amazon Bedrock Models inside LangGraph.
 
 ## Positioning — 3 listing types
 - **Hosted Agents** — run on Catelog for credits. Same flow as today (gateway, workers, escrow). Uses the SDK.

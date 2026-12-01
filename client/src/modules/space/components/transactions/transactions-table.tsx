@@ -111,9 +111,9 @@ function subtitleOf(tx: Tx) {
     case "earning_reversal":
       return tx.note ? `Refunded: ${tx.note}` : "Earning reversed";
     case "topup":
-      return "PayPal";
+      return tx.note?.includes("bonus") ? "Razorpay · bonus included" : "Razorpay";
     case "withdrawal":
-      return "PayPal payout";
+      return "Payout";
   }
 }
 

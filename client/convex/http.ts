@@ -3,6 +3,7 @@ import { httpAction } from "./_generated/server";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
+import { verifyWebhookSignature } from "./razorpay";
 
 const http = httpRouter();
 
@@ -482,6 +483,50 @@ workerRoute("/worker/agent-key", async (ctx, { runId, keyId }) => {
 workerRoute("/worker/run-complete", async (ctx, { runId, output }) => {
   const result = await ctx.runMutation(internal.runs.complete, { runId, outputJson: JSON.stringify(output ?? null) });
   return json(result, result.ok ? 200 : result.reason === "not_found" ? 404 : 409);
+});
+
+// ── Razorpay webhook (test mode) ─────────────────────────────────────────────
+// Safety net for top-ups: if the browser closes before verifyPayment runs, the
+// payment.captured / order.paid event still credits the wallet. Idempotent with verifyPayment.
+// Configure in the Razorpay test dashboard: <CONVEX_SITE_URL>/razorpay/webhook, secret = RAZORPAY_WEBHOOK_SECRET.
+http.route({
+  path: "/razorpay/webhook",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const raw = await request.text();
+    const signature = request.headers.get("X-Razorpay-Signature") ?? "";
+    if (!signature || !(await verifyWebhookSignature(raw, signature))) {
+      return new Response("invalid signature", { status: 401 });
+    }
+    let event: {
+      event?: string;
+      payload?: { payment?: { entity?: { id?: string; order_id?: string } } };
+    };
+    try {
+      event = JSON.parse(raw);
+    } catch {
+      return new Response("bad body", { status: 400 });
+    }
+    const payment = event.payload?.payment?.entity;
+    const orderId = payment?.order_id;
+    if (!orderId || !payment?.id) return new Response("ignored", { status: 200 });
+
+    try {
+      if (event.event === "payment.captured" || event.event === "order.paid") {
+        await ctx.runMutation(internal.razorpay.creditTopup, { orderId, paymentId: payment.id });
+      } else if (event.event === "payment.failed") {
+        await ctx.runMutation(internal.razorpay.markOrderFailed, { orderId });
+      }
+    } catch (e) {
+      // Orders this app never created are acknowledged so Razorpay stops retrying; anything else is retried.
+      if (e instanceof Error && e.message.includes("Unknown payment order")) {
+        return new Response("ignored", { status: 200 });
+      }
+      console.error("Razorpay webhook:", e);
+      return new Response("retry", { status: 500 });
+    }
+    return new Response("ok", { status: 200 });
+  }),
 });
 
 export default http;

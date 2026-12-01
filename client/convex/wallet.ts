@@ -1,4 +1,4 @@
-import { query, mutation, internalQuery } from "./_generated/server";
+import { query, internalMutation, internalQuery } from "./_generated/server";
 import { components } from "./_generated/api";
 import { escrowCredits } from "./escrow";
 import { recordTx } from "./ledger";
@@ -73,62 +73,8 @@ export const getWallet = query({
   },
 });
 
-export const addCredits = mutation({
-  args: {
-    amountCredits: v.number(),
-    orderId: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      throw new Error("Unauthorized");
-    }
-
-    const user = await (ctx as any).runQuery(
-      components.betterAuth.adapter.findOne,
-      {
-        model: "user",
-        where: [{ field: "_id", value: identity.subject }],
-      },
-    );
-
-    if (!user) {
-      throw new Error("User not found");
-    }
-
-    // A retried capture of the same PayPal order must not credit twice
-    const already = await ctx.db.query("wallet_transactions").withIndex("by_ref", (q) => q.eq("ref", args.orderId)).first();
-    if (already) return { success: true, newCredits: Number(user.credits ?? 0) };
-
-    const currentCredits = Number(user.credits ?? 0);
-    const newCredits = currentCredits + args.amountCredits;
-
-    await (ctx as any).runMutation(components.betterAuth.adapter.updateOne, {
-      input: {
-        model: "user",
-        where: [{ field: "_id", value: identity.subject }],
-        update: {
-          credits: newCredits,
-          updatedAt: Date.now(),
-        },
-      },
-    });
-    await recordTx(ctx, {
-      userId: identity.subject,
-      type: "topup",
-      direction: "credit",
-      credits: args.amountCredits,
-      balanceAfter: newCredits,
-      status: "success",
-      ref: args.orderId,
-      note: "PayPal top-up",
-    });
-
-    return { success: true, newCredits };
-  },
-});
-
-export const deductCreditsForWithdrawal = mutation({
+/** Not client-callable. Payouts are not wired up yet; kept for the future withdraw flow. */
+export const deductCreditsForWithdrawal = internalMutation({
   args: {
     amountCredits: v.number(),
     payoutId: v.string(),
@@ -186,7 +132,7 @@ export const deductCreditsForWithdrawal = mutation({
       balanceAfter: newCredits,
       status: "success",
       ref: args.payoutId,
-      note: "PayPal withdrawal",
+      note: "Withdrawal",
     });
 
     return { success: true, newCredits };

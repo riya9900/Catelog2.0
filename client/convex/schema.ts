@@ -561,6 +561,27 @@ export default defineSchema({
     .index("by_creator_requested", ["creatorId", "requestedAt"])
     .index("by_status", ["status", "requestedAt"]),
 
+  // ─── Razorpay top-up orders ─────────────────────────────────────────
+  // One row per Razorpay order. Credits are priced here at order time (src/lib/topup-pricing.ts)
+  // and granted from this row once the payment signature (or webhook) is verified, never from client input.
+  payment_orders: defineTable({
+    orderId: v.string(),
+    userId: v.string(),
+    amountUsd: v.number(),
+    amountPaise: v.number(),
+    currency: v.string(),
+    baseCredits: v.number(),
+    bonusPct: v.number(),
+    bonusCredits: v.number(),
+    totalCredits: v.number(),
+    status: v.union(v.literal("created"), v.literal("paid"), v.literal("failed")),
+    paymentId: v.optional(v.string()),
+    createdAt: v.number(),
+    paidAt: v.optional(v.number()),
+  })
+    .index("by_order", ["orderId"])
+    .index("by_user_created", ["userId", "createdAt"]),
+
   // ─── Wallet transactions ───────────────────────────────────────────
   // Append-only statement of every change to a user's credit balance (100 credits = $1).
   // Written in the same transaction that moves the balance. Agent name/logo are snapshotted so the
@@ -568,8 +589,8 @@ export default defineSchema({
   wallet_transactions: defineTable({
     userId: v.string(),
     type: v.union(
-      v.literal("topup"), // PayPal deposit, credit
-      v.literal("withdrawal"), // PayPal payout, debit
+      v.literal("topup"), // Razorpay deposit, credit
+      v.literal("withdrawal"), // payout, debit
       v.literal("run_charge"), // buyer charged for a run, debit
       v.literal("run_earning"), // creator's share of a run once the 48h hold clears, credit
       v.literal("earning_reversal"), // earning taken back after a refund/dispute, debit
@@ -586,7 +607,7 @@ export default defineSchema({
     agentLogoUrl: v.optional(v.string()),
     /** Set when an MCP client (Claude Code, Codex, Hermes...) ran the agent on the user's behalf, e.g. "Claude Code". */
     via: v.optional(v.string()),
-    /** PayPal order id (topup) or payout batch id (withdrawal). */
+    /** Payment order id (topup) or payout id (withdrawal). */
     ref: v.optional(v.string()),
     note: v.optional(v.string()),
     createdAt: v.number(),

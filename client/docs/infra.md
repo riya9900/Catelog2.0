@@ -16,7 +16,7 @@ One line: **Vercel** (web) → **Convex** (DB + backend + gateway) → **Tempora
 | **SeoAgent / researchAgent** | Docker + their own Temporal worker | Long crawls and deep research as Temporal workflows | Multi-minute jobs need durability and heartbeats. |
 | **LeadFinder** | Trigger.dev | Lead-finding task (max 10 min) | Trigger.dev gives durable background tasks without running our own worker. |
 | **Upstash Redis + Arcjet** | SaaS | Rate limiting and bot/abuse protection on the web app | Serverless-friendly, works on Vercel with no server to run. |
-| **PayPal** | SaaS | Wallet top-ups | Standard checkout; credits are then spent inside Convex. |
+| **Razorpay** (test mode) | SaaS | Wallet top-ups | Checkout charged in INR (fixed ₹100 = $1); orders, signature checks and the webhook live in `convex/razorpay.ts`. |
 | **Agent tools** (OpenAI, Groq, OpenRouter, Browserbase, SerpAPI, Firecrawl, PageSpeed) | SaaS | Used inside agents only | Each agent keeps its own keys in its own env. |
 
 ## AWS (region `ap-southeast-2`, Sydney)

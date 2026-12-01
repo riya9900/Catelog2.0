@@ -25,6 +25,7 @@ import type * as ledger from "../ledger.js";
 import type * as mcpAgents from "../mcpAgents.js";
 import type * as mcpRuns from "../mcpRuns.js";
 import type * as n8nAgents from "../n8nAgents.js";
+import type * as razorpay from "../razorpay.js";
 import type * as revenue from "../revenue.js";
 import type * as reviews from "../reviews.js";
 import type * as runs from "../runs.js";
@@ -56,6 +57,7 @@ declare const fullApi: ApiFromModules<{
   mcpAgents: typeof mcpAgents;
   mcpRuns: typeof mcpRuns;
   n8nAgents: typeof n8nAgents;
+  razorpay: typeof razorpay;
   revenue: typeof revenue;
   reviews: typeof reviews;
   runs: typeof runs;

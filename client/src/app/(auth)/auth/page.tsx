@@ -7,7 +7,10 @@ import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { useConvex } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
-import { User, Mail, Lock, Loader2 } from "lucide-react";
+import { User, Mail, Lock, Eye, EyeOff, Loader2, ArrowLeft } from "lucide-react";
+import { REGEXP_ONLY_DIGITS } from "input-otp";
+import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
+import { ForceLight } from "@/components/force-light";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
@@ -17,13 +20,21 @@ export default function AuthPage() {
   const { data: session, isPending: isSessionLoading } =
     authClient.useSession();
   const hasTriggeredRef = useRef(false);
+  // While the email form / OTP flow is running we redirect manually — never from the session effect.
+  const holdRedirectRef = useRef(false);
+  // Set once we've handled an OTP send ourselves (avoids a second, invalidating code).
+  const autoOtpRef = useRef(false);
 
   const [mode, setMode] = useState<"sign-up" | "sign-in">("sign-up");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [lastUsed, setLastUsed] = useState<string | null>(null);
   const [googlePrompt, setGooglePrompt] = useState(false);
+  const [step, setStep] = useState<"form" | "otp">("form");
+  const [otp, setOtp] = useState("");
+  const [resendIn, setResendIn] = useState(0);
 
   const [isLoading, setIsLoading] = useState<
     "google" | "github" | "form" | null
@@ -42,25 +53,137 @@ export default function AuthPage() {
   }, []);
 
   useEffect(() => {
-    if (!isSessionLoading && session && !hasTriggeredRef.current) {
-      hasTriggeredRef.current = true;
-      toast.dismiss();
+    if (isSessionLoading || !session) return;
 
-      const redirectPromise = new Promise((resolve) => {
-        setTimeout(() => {
-          resolve("Session active");
-          router.replace("/auth/callback");
-        }, 700);
-      });
-
-      toast.promise(redirectPromise, {
-        id: "session-check",
-        loading: "Checking session...",
-        success: "Session verified! Redirecting...",
-        error: "Failed to verify session",
-      });
+    // A session for an UNVERIFIED email (e.g. page reloaded mid-signup): stay and verify the code.
+    if ((session.user as any)?.emailVerified === false) {
+      if (!autoOtpRef.current && step === "form") {
+        autoOtpRef.current = true;
+        holdRedirectRef.current = true;
+        setEmail(session.user.email);
+        setOtp("");
+        setStep("otp");
+        authClient.emailOtp
+          .sendVerificationOtp({
+            email: session.user.email,
+            type: "email-verification",
+          })
+          .then((r) => {
+            if (r.error) setError(r.error.message || "Could not send the code.");
+            else setResendIn(30);
+          });
+      }
+      return;
     }
-  }, [session, isSessionLoading, router]);
+
+    // Form / OTP flow handles its own redirect once the code is verified.
+    if (holdRedirectRef.current || step === "otp") return;
+    if (hasTriggeredRef.current) return;
+
+    hasTriggeredRef.current = true;
+    toast.dismiss();
+
+    const redirectPromise = new Promise((resolve) => {
+      setTimeout(() => {
+        resolve("Session active");
+        router.replace("/auth/callback");
+      }, 700);
+    });
+
+    toast.promise(redirectPromise, {
+      id: "session-check",
+      loading: "Checking session...",
+      success: "Session verified! Redirecting...",
+      error: "Failed to verify session",
+    });
+  }, [session, isSessionLoading, router, step]);
+
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const t = setTimeout(() => setResendIn((n) => n - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendIn]);
+
+  const markEmailLogin = () => {
+    try {
+      localStorage.removeItem("catelxg_guest_mode");
+      localStorage.setItem("catelxg_last_auth_provider", "email");
+      setLastUsed("email");
+    } catch {
+      // Ignore
+    }
+  };
+
+  const sendOtp = async (target: string) => {
+    const res = await authClient.emailOtp.sendVerificationOtp({
+      email: target,
+      type: "email-verification",
+    });
+    if (res.error) {
+      throw new Error(
+        res.error.message || "Could not send the verification code.",
+      );
+    }
+    setResendIn(30);
+  };
+
+  const goToOtpStep = async (target: string, alreadySent: boolean) => {
+    setOtp("");
+    setStep("otp");
+    if (!alreadySent) await sendOtp(target);
+    else setResendIn(30);
+  };
+
+  const handleVerifyOtp = async (code: string) => {
+    if (code.length !== 6 || isLoading) return;
+    setError(null);
+    setIsLoading("form");
+    const cleanEmail = email.trim().toLowerCase();
+    try {
+      const v = await authClient.emailOtp.verifyEmail({
+        email: cleanEmail,
+        otp: code,
+      });
+      if (v.error) {
+        setError(v.error.message || "Invalid or expired code.");
+        setOtp("");
+        setIsLoading(null);
+        return;
+      }
+      // Make sure we end up with a session (no-op if auto sign-in already did it).
+      const s: any = password
+        ? await authClient.signIn.email({
+            email: cleanEmail,
+            password,
+          })
+        : { error: null };
+      if (s.error) {
+        setError(s.error.message || "Verified! Please sign in.");
+        setMode("sign-in");
+        setStep("form");
+        setIsLoading(null);
+        return;
+      }
+      markEmailLogin();
+      toast.success("Email verified!");
+      router.replace("/auth/callback");
+    } catch (err: any) {
+      setError(err?.message || "Verification failed. Please try again.");
+      setOtp("");
+      setIsLoading(null);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (resendIn > 0) return;
+    setError(null);
+    try {
+      await sendOtp(email.trim().toLowerCase());
+      toast.success("New code sent. Use the latest email.");
+    } catch (err: any) {
+      setError(err?.message || "Could not resend the code.");
+    }
+  };
 
   const handleSocialSignIn = async (provider: "google" | "github") => {
     try {
@@ -130,14 +253,42 @@ export default function AuthPage() {
     }
 
     setIsLoading("form");
+    holdRedirectRef.current = true;
+    autoOtpRef.current = true;
 
     try {
       if (mode === "sign-up") {
+        try {
+          const existing = await convex.query(
+            (api as any).auth.checkEmailAuthMethods,
+            { email: cleanEmail },
+          );
+          if (existing?.exists) {
+            if (!existing.hasPassword && existing.providers.includes("google")) {
+              setGooglePrompt(true);
+              toast.info("Account registered with Google!", {
+                description:
+                  "You previously signed up using Google. Click below to continue.",
+                action: {
+                  label: "Sign in with Google",
+                  onClick: () => handleSocialSignIn("google"),
+                },
+              });
+            } else {
+              toast.error("This email is already registered. Please sign in.");
+              setMode("sign-in");
+            }
+            setIsLoading(null);
+            return;
+          }
+        } catch (queryErr) {
+          console.error("Failed to pre-check email:", queryErr);
+        }
+
         const res = await authClient.signUp.email({
           email: cleanEmail,
           password,
           name: name.trim(),
-          callbackURL: "/auth/callback",
         });
 
         if (res.error) {
@@ -198,26 +349,30 @@ export default function AuthPage() {
           return;
         }
 
-        try {
-          localStorage.removeItem("catelxg_guest_mode");
-          localStorage.setItem("catelxg_last_auth_provider", "email");
-          setLastUsed("email");
-        } catch {
-          // Ignore
-        }
-
-        toast.success("Account created successfully!");
-        router.replace("/auth/callback");
+        // Send the OTP explicitly (awaited server-side) so delivery errors surface here.
+        await goToOtpStep(cleanEmail, false);
+        toast.success("Account created! We emailed you a 6-digit code.");
+        setIsLoading(null);
       } else {
         // Sign In mode
         const res = await authClient.signIn.email({
           email: cleanEmail,
           password,
-          callbackURL: "/auth/callback",
         });
 
         if (res.error) {
           const errMsg = res.error.message || "";
+
+          if (
+            res.error.code === "EMAIL_NOT_VERIFIED" ||
+            res.error.status === 403 ||
+            errMsg.toLowerCase().includes("not verified")
+          ) {
+            toast.info("Please verify your email. We sent you a code.");
+            await goToOtpStep(cleanEmail, false);
+            setIsLoading(null);
+            return;
+          }
 
           // Check if this user actually signed up via Google and has no password
           try {
@@ -273,9 +428,11 @@ export default function AuthPage() {
   };
 
   return (
-    <div className="h-screen w-full overflow-y-auto lg:overflow-hidden bg-background text-foreground grid lg:grid-cols-[1.08fr_0.92fr] selection:bg-primary/10">
-      {/* Left Column: Auth Form */}
-      <div className="flex flex-col justify-between min-h-screen lg:min-h-0 px-6 sm:px-12 py-8 lg:py-10">
+    <div className="auth-light h-screen w-full overflow-hidden bg-white text-foreground grid lg:grid-cols-[1.08fr_0.92fr] selection:bg-primary/10">
+      <ForceLight />
+      {/* Left Column: Auth Form (always scrollable, scrollbar hidden) */}
+      <div className="h-full min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex min-h-full flex-col justify-between px-6 sm:px-12 py-8 lg:py-10">
         {/* Top Spacer for vertical centering */}
         <div className="hidden lg:block" />
 
@@ -298,12 +455,18 @@ export default function AuthPage() {
           {/* Heading & Subtitle */}
           <div className="mb-6">
             <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
-              {mode === "sign-up" ? "Create an Account" : "Welcome Back"}
+              {step === "otp"
+                ? "Verify your email"
+                : mode === "sign-up"
+                  ? "Create an Account"
+                  : "Welcome Back"}
             </h1>
             <p className="mt-1 text-xs sm:text-sm text-muted-foreground">
-              {mode === "sign-up"
-                ? "Sign up to get started"
-                : "Sign in to your account to continue"}
+              {step === "otp"
+                ? `Enter the 6-digit code we sent to ${email.trim().toLowerCase()}`
+                : mode === "sign-up"
+                  ? "Sign up to get started"
+                  : "Sign in to your account to continue"}
             </p>
           </div>
 
@@ -341,6 +504,67 @@ export default function AuthPage() {
             </div>
           )}
 
+          {step === "otp" && (
+            <div className="flex flex-col items-start gap-4 animate-in fade-in duration-150">
+              <InputOTP
+                maxLength={6}
+                pattern={REGEXP_ONLY_DIGITS}
+                value={otp}
+                onChange={setOtp}
+                onComplete={handleVerifyOtp}
+                disabled={isLoading !== null}
+                autoFocus
+              >
+                <InputOTPGroup className="gap-2">
+                  {[0, 1, 2, 3, 4, 5].map((i) => (
+                    <InputOTPSlot
+                      key={i}
+                      index={i}
+                      className="h-11 w-11 rounded-lg border border-border bg-muted/40 text-base text-foreground"
+                    />
+                  ))}
+                </InputOTPGroup>
+              </InputOTP>
+
+              <Button
+                type="button"
+                onClick={() => handleVerifyOtp(otp)}
+                disabled={isLoading !== null || otp.length !== 6}
+                className="w-full h-10 rounded-lg bg-neutral-800 text-white font-medium text-xs sm:text-sm flex items-center justify-center active:scale-[0.99] transition-all cursor-pointer disabled:opacity-50 shadow-xs"
+              >
+                {isLoading === "form" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  "Verify & Continue"
+                )}
+              </Button>
+
+              <div className="flex w-full items-center justify-between text-xs text-muted-foreground">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep("form");
+                    setOtp("");
+                    setError(null);
+                  }}
+                  className="inline-flex items-center gap-1 hover:text-foreground cursor-pointer"
+                >
+                  <ArrowLeft className="h-3 w-3" /> Back
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResendOtp}
+                  disabled={resendIn > 0}
+                  className="font-medium text-black hover:underline disabled:opacity-50 disabled:no-underline cursor-pointer"
+                >
+                  {resendIn > 0 ? `Resend code in ${resendIn}s` : "Resend code"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {step === "form" && (
+          <>
           {/* Stacked Social & Guest Buttons */}
           <div className="flex flex-col gap-2.5">
             {/* Continue with Google */}
@@ -421,7 +645,7 @@ export default function AuthPage() {
           {/* Divider */}
           <div className="relative my-5 flex items-center justify-center">
             <div className="w-full border-t border-border/80" />
-            <span className="absolute bg-background px-3 text-xs text-muted-foreground">
+            <span className="absolute bg-white px-3 text-xs text-muted-foreground">
               or
             </span>
           </div>
@@ -487,12 +711,24 @@ export default function AuthPage() {
                 </span>
                 <input
                   id="password"
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   placeholder="Enter your password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full h-10 pl-9 pr-3.5 rounded-lg border border-border bg-muted/40 dark:bg-muted/25 text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-ring focus:ring-1 focus:ring-ring transition-colors"
+                  className="w-full h-10 pl-9 pr-10 rounded-lg border border-border bg-muted/40 dark:bg-muted/25 text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-ring focus:ring-1 focus:ring-ring transition-colors"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-3 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
               </div>
             </div>
 
@@ -547,6 +783,8 @@ export default function AuthPage() {
               </>
             )}
           </p>
+          </>
+          )}
         </div>
 
         {/* Bottom Legal Links */}
@@ -561,6 +799,8 @@ export default function AuthPage() {
             Support
           </Link>
         </div>
+      </div>
+
       </div>
 
       {/* Right Column: Nature Image Showcase Card */}

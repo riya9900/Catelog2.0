@@ -3,14 +3,8 @@
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import {
-  Code2,
-  Workflow,
-  Check,
-  ArrowRight,
-  BookOpen,
-  type LucideIcon,
-} from "lucide-react";
+import { Check, ArrowRight, BookOpen } from "lucide-react";
+import { SdkIso, NoCodeIso, OpenSourceIso } from "@/components/sidebar-iso-icons";
 import {
   Dialog,
   DialogContent,
@@ -56,16 +50,16 @@ function LogoChip({ logo }: { logo: Logo }) {
   return (
     <span
       title={logo.soon ? `${logo.name}: coming soon` : logo.name}
-      className={`relative flex size-9 items-center justify-center rounded-md border border-border bg-background shadow-2xs ${
+      className={`flex size-8 items-center justify-center ${
         logo.soon ? "opacity-45 grayscale" : ""
       }`}
     >
       <Image
         src={logo.src}
         alt={logo.name}
-        width={20}
-        height={20}
-        className={`h-5 w-auto max-w-6 ${logo.className ?? ""}`}
+        width={24}
+        height={24}
+        className={`h-6 w-auto max-w-7 ${logo.className ?? ""}`}
       />
     </span>
   );
@@ -74,7 +68,7 @@ function LogoChip({ logo }: { logo: Logo }) {
 function PathCard({
   selected,
   onSelect,
-  icon: Icon,
+  illustration,
   title,
   badge,
   body,
@@ -84,7 +78,7 @@ function PathCard({
 }: {
   selected: boolean;
   onSelect: () => void;
-  icon: LucideIcon;
+  illustration: React.ReactNode;
   title: string;
   badge: string;
   body: string;
@@ -98,7 +92,7 @@ function PathCard({
       role="radio"
       aria-checked={selected}
       onClick={onSelect}
-      className={`group relative flex flex-col gap-4 rounded-xl border p-5 text-left transition-all cursor-pointer ${
+      className={`group relative flex flex-col gap-2.5 rounded-xl border p-4 text-left transition-all cursor-pointer ${
         selected
           ? "border-foreground bg-card shadow-md ring-4 ring-foreground/5"
           : "border-border bg-card shadow-2xs hover:-translate-y-0.5 hover:border-foreground/30 hover:shadow-sm"
@@ -114,8 +108,8 @@ function PathCard({
         {selected && <Check className="size-3" />}
       </span>
 
-      <span className="flex size-10 items-center justify-center rounded-lg bg-foreground text-background shadow-sm">
-        <Icon className="size-5" />
+      <span className="-ml-1 flex size-11 items-center justify-center text-foreground">
+        {illustration}
       </span>
 
       <div className="space-y-1.5 pr-6">
@@ -128,13 +122,13 @@ function PathCard({
         <p className="text-xs leading-relaxed text-muted-foreground">{body}</p>
       </div>
 
-      <div className="mt-auto space-y-2 border-t border-border/70 pt-4">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="mt-auto space-y-2 border-t border-border/70 pt-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {logos.map((l) => (
             <LogoChip key={l.name} logo={l} />
           ))}
           {moreText && (
-            <span className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground shadow-2xs">
+            <span className="inline-flex h-8 items-center text-xs font-medium text-muted-foreground">
               {moreText}
             </span>
           )}
@@ -202,7 +196,7 @@ export function AgentOnboardingDialog({
                     </DialogDescription>
                   </div>
 
-                  <div className="my-auto py-6">
+                  <div className="my-auto py-4">
                     <div
                       role="radiogroup"
                       className="grid grid-cols-1 gap-4 sm:grid-cols-2"
@@ -210,7 +204,7 @@ export function AgentOnboardingDialog({
                       <PathCard
                         selected={path === "sdk"}
                         onSelect={() => setPath("sdk")}
-                        icon={Code2}
+                        illustration={<SdkIso strokeWidth={1.1} className="size-11" />}
                         title="Catelog SDK"
                         badge="Code-first"
                         body="Your agent runs on your own server with the Catelog SDK. Full control over streaming, timeouts and execution modes."
@@ -221,13 +215,35 @@ export function AgentOnboardingDialog({
                       <PathCard
                         selected={path === "nocode"}
                         onSelect={() => setPath("nocode")}
-                        icon={Workflow}
+                        illustration={<NoCodeIso strokeWidth={1.1} className="size-11" />}
                         title="No-Code / Workflow"
                         badge="Webhooks"
                         body="Already built a workflow in a visual builder? Connect its webhook and publish it, no code needed."
                         logos={NOCODE_LOGOS}
                         // footnote="n8n available now · Dify, Langflow and Flowise coming soon"
                       />
+                      {/* UI only for now: not selectable, no follow-up step. */}
+                      <div className="flex items-center gap-5 rounded-xl border border-border bg-card px-5 py-4 shadow-2xs sm:col-span-2">
+                        <span className="flex size-14 shrink-0 items-center justify-center text-foreground">
+                          <OpenSourceIso strokeWidth={1.1} className="size-14" />
+                        </span>
+                        <div className="min-w-0 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-base font-semibold text-foreground">
+                              Open-source self-hosted agents
+                            </h3>
+                            <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                              Self-hosted
+                            </span>
+                          </div>
+                          <p className="text-xs leading-relaxed text-muted-foreground">
+                            Open-source and desktop agents that users discover
+                            through catalog and install from GitHub or other
+                            developer-provided sources on their own machines or
+                            infrastructure.
+                          </p>
+                        </div>
+                      </div>
                     </div>
                   </div>
 

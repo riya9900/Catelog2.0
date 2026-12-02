@@ -42,6 +42,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AnimatedDitherBackground } from "@/components/ui/animated-dither-background";
+import { ForceLight } from "@/components/force-light";
 
 // Referral sources: 9 items for 3x3 grid without internal indicator circle
 const referralChoices = [
@@ -253,7 +254,8 @@ export default function WelcomePage() {
   };
 
   return (
-    <div className="relative h-screen w-full flex flex-col items-center justify-between text-foreground px-4 py-4 sm:py-5 overflow-hidden selection:bg-primary selection:text-primary-foreground">
+    <div className="auth-light relative h-screen w-full flex flex-col items-center justify-between text-foreground px-4 py-4 sm:py-5 overflow-hidden selection:bg-primary selection:text-primary-foreground">
+      <ForceLight />
       {/* Dynamic Animated Greyish-White Dither Pixel Background */}
       <AnimatedDitherBackground />
 
@@ -281,7 +283,7 @@ export default function WelcomePage() {
           className="w-full flex flex-col gap-4"
         >
           {/* Card containing the questionnaire content */}
-          <div className="w-full rounded-xl border border-border bg-card px-6 py-5 sm:px-7 sm:py-6 shadow-xs overflow-hidden">
+          <div className="w-full rounded-xl border border-border bg-white px-6 py-5 sm:px-7 sm:py-6 shadow-xs overflow-hidden">
             {/* Header Row: Progress indicator & category tag */}
             <div className="flex items-center justify-between border-b border-border pb-3 mb-4">
               <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -316,7 +318,7 @@ export default function WelcomePage() {
                       checked={hearAboutUs === choice.value}
                       onChange={() => setHearAboutUs(choice.value)}
                       hideIndicator={true}
-                      className="flex flex-col items-start gap-2 p-3 rounded-lg border border-border bg-card hover:bg-muted text-start transition-colors cursor-pointer data-checked:border-primary data-checked:bg-secondary h-full min-h-0"
+                      className="flex flex-col items-start gap-2 p-3 rounded-lg border border-border bg-white hover:bg-neutral-50 text-start transition-colors cursor-pointer data-checked:border-primary data-checked:bg-secondary h-full min-h-0"
                     >
                       <div className="size-7 rounded-md border border-border bg-background flex items-center justify-center p-1 shrink-0 overflow-hidden">
                         {choice.image ? (
@@ -372,7 +374,7 @@ export default function WelcomePage() {
                       checked={primaryUse === choice.value}
                       onChange={() => setPrimaryUse(choice.value)}
                       hideIndicator={true}
-                      className="flex flex-col items-start gap-2 p-3.5 rounded-lg border border-border bg-card hover:bg-muted text-start transition-colors cursor-pointer data-checked:border-primary data-checked:bg-secondary min-h-0"
+                      className="flex flex-col items-start gap-2 p-3.5 rounded-lg border border-border bg-white hover:bg-neutral-50 text-start transition-colors cursor-pointer data-checked:border-primary data-checked:bg-secondary min-h-0"
                     >
                       <div className="w-fit p-1.5 rounded-md border border-border bg-background text-foreground shrink-0 flex items-center justify-center">
                         <Icon className="h-4 w-4" />
@@ -423,7 +425,7 @@ export default function WelcomePage() {
                       className={`flex items-center gap-2 h-9 px-3 rounded-lg border text-sm font-medium cursor-pointer transition-colors ${
                         sdkTab === t.value
                           ? "border-primary bg-secondary text-foreground"
-                          : "border-border bg-card text-muted-foreground hover:bg-muted"
+                          : "border-border bg-white text-muted-foreground hover:bg-neutral-50"
                       }`}
                     >
                       <Image
@@ -440,7 +442,7 @@ export default function WelcomePage() {
 
                 <CodeBlock
                   variant="default"
-                  className="rounded-lg border border-border bg-card"
+                  className="rounded-lg border border-border bg-white"
                 >
                   <CodeBlockHeader className="border-b border-border px-3.5 py-2 text-xs font-mono text-muted-foreground flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -496,7 +498,7 @@ export default function WelcomePage() {
             <div>
               <QuestionnairePrevious
                 variant="outline"
-                className="h-10 px-4 rounded-lg border border-border bg-card hover:bg-muted text-foreground font-medium text-xs sm:text-sm cursor-pointer shadow-xs"
+                className="h-10 px-4 rounded-lg border border-border bg-white hover:bg-neutral-50 text-foreground font-medium text-xs sm:text-sm cursor-pointer shadow-xs"
               >
                 Previous
               </QuestionnairePrevious>
@@ -505,7 +507,7 @@ export default function WelcomePage() {
             <div className="flex items-center gap-2.5">
               <QuestionnaireSkip
                 variant="outline"
-                className="h-10 px-4 rounded-lg border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground font-medium text-xs sm:text-sm cursor-pointer shadow-xs"
+                className="h-10 px-4 rounded-lg border border-border bg-white hover:bg-neutral-50 text-muted-foreground hover:text-foreground font-medium text-xs sm:text-sm cursor-pointer shadow-xs"
               >
                 Skip
               </QuestionnaireSkip>

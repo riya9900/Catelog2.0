@@ -7,6 +7,7 @@ import Global from "@/modules/web/components/Global";
 import Integrations from "@/modules/web/components/Integrations";
 import Testimonials from "@/modules/web/components/Testimonials";
 import McpSection from "@/modules/web/components/McpSection";
+import OfferSection from "@/modules/web/components/OfferSection";
 import Footer from "@/modules/web/components/Footer";
 
 export default function WebPage() {
@@ -15,6 +16,7 @@ export default function WebPage() {
       <Section1 />
       <Section2 />
       <McpSection />
+      <OfferSection />
       <HowItWorks />
       <CodeDemo />
       <Global />

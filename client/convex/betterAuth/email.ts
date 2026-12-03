@@ -9,8 +9,8 @@ export async function sendEmail(opts: {
 }) {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
-    console.warn("[email] RESEND_API_KEY not set; skipping email to", opts.to);
-    return;
+    // Fail loudly so the UI can tell the user instead of waiting for a mail that never comes.
+    throw new Error("Email is not configured (RESEND_API_KEY missing on the Convex deployment).");
   }
   const from = process.env.EMAIL_FROM || "Catelog <noreply@wekraft.xyz>";
   const res = await fetch(RESEND_URL, {
@@ -22,7 +22,9 @@ export async function sendEmail(opts: {
     body: JSON.stringify({ from, ...opts }),
   });
   if (!res.ok) {
-    console.error("[email] Resend failed", res.status, await res.text());
+    const detail = await res.text();
+    console.error("[email] Resend failed", res.status, detail);
+    throw new Error(`Could not send email (Resend ${res.status}).`);
   }
 }
 
@@ -53,3 +55,19 @@ export const resetPasswordEmail = (name: string | undefined, url: string) => ({
     url,
   ),
 });
+
+export const otpEmail = (otp: string, type: string) => {
+  const title =
+    type === "forget-password" ? "Reset your password" : "Verify your email";
+  return {
+    subject: `${otp} is your Catelog verification code`,
+    html: `
+<div style="font-family:Inter,Arial,sans-serif;max-width:480px;margin:auto;padding:24px">
+  <h2 style="margin:0 0 12px">${title}</h2>
+  <p style="color:#444;line-height:1.5">Enter this code in Catelog to continue. It expires in 10 minutes.</p>
+  <p style="margin:24px 0;font-size:32px;letter-spacing:10px;font-weight:700;font-family:ui-monospace,Menlo,monospace;color:#111">${otp}</p>
+  <p style="color:#888;font-size:12px">If you didn't request this, you can ignore this email. Always use the most recent code.</p>
+</div>`,
+    text: `Your Catelog verification code is ${otp}. It expires in 10 minutes.`,
+  };
+};

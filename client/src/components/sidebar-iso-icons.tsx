@@ -284,6 +284,86 @@ export const ApprovalsIso = makeIcon("ApprovalsIso", [
   onFace(1.2, [[2.3, 4.1], [3.6, 2.6], [5.9, 5.4]]),
 ]);
 
+/* ── creator sidebar ── */
+
+export const OverviewIso = makeIcon("OverviewIso", [
+  ...extrude("xy", rect(0, 0, 8, 8), 0, 1.6),
+  onFloor(1.6, [[4, 0], [4, 8]]),
+  onFloor(1.6, [[0, 4], [8, 4]]),
+]);
+
+export const CredentialsIso = makeIcon("CredentialsIso", [
+  ...extrude("xz", rect(5, 1.9, 11, 3.5), 0, 1.4),
+  ...extrude("xz", rect(8.6, 0.2, 10, 1.9), 0, 1.4),
+  ...extrude("xz", circle(3, 2.7, 3.2, 28), 0, 1.4, { smooth: true }),
+  onFace(1.4, circle(3, 2.7, 1.1, 16), { closed: true }),
+]);
+
+export const LaunchIso = makeIcon("LaunchIso", [
+  ...extrude("xz", [[2.6, 0], [2.6, 5], [0, 5], [4.5, 10], [9, 5], [6.4, 5], [6.4, 0]], 0, 1.6),
+]);
+
+export const AnalyticsIso = makeIcon("AnalyticsIso", [
+  ...extrude("xz", rect(0, 0, 2.6, 4), 0, 1.6),
+  ...extrude("xz", rect(4, 0, 6.6, 7), 0, 1.6),
+  ...extrude("xz", rect(8, 0, 10.6, 10), 0, 1.6),
+]);
+
+export const RevenueIso = makeIcon("RevenueIso", [
+  ...extrude("xy", circle(0, 0, 4.4, 40), 0, 1.8, { smooth: true }),
+  ...extrude("xy", circle(0, 0, 4.4, 40), 2.8, 1.8, { smooth: true }),
+  ...extrude("xy", circle(0, 0, 4.4, 40), 5.6, 1.8, { smooth: true }),
+]);
+
+/* ── agent-type illustrations (register dialog, 64px grid, thin strokes) ── */
+
+export const SdkIso = makeIcon(
+  "SdkIso",
+  [
+    ...extrude("xy", rect(0, 0, 14, 6), 0, 0.8),
+    ...extrude("xz", rounded(0, 0.8, 13, 10.4, 0.9), 1, 0.9, { smooth: true }),
+    onFace(1.9, [[0, 8.6], [13, 8.6]]),
+    ...[1.3, 2.7, 4.1].map((u) => onFace(1.9, circle(u, 9.5, 0.3, 8), { closed: true })),
+    onFace(1.9, [[4.4, 6.4], [2.6, 4.6], [4.4, 2.8]]),
+    onFace(1.9, [[8.6, 6.4], [10.4, 4.6], [8.6, 2.8]]),
+    onFace(1.9, [[7.3, 6.8], [5.7, 2.4]]),
+  ],
+  64,
+  4,
+);
+
+export const NoCodeIso = makeIcon(
+  "NoCodeIso",
+  [
+    ...extrude("xy", rounded(0, 3, 4.4, 7.4, 0.8), 0, 1.2),
+    ...extrude("xy", rounded(8.4, 0, 12.8, 4.4, 0.8), 0, 1.2),
+    ...extrude("xy", rounded(8.4, 6, 12.8, 10.4, 0.8), 0, 1.2),
+    onFloor(1.2, [[4.4, 5.2], [6.4, 5.2], [6.4, 2.2], [8.4, 2.2]]),
+    onFloor(1.2, [[6.4, 5.2], [6.4, 8.2], [8.4, 8.2]]),
+    onFloor(1.2, circle(2.2, 5.2, 0.8, 12), { closed: true }),
+    onFloor(1.2, circle(10.6, 2.2, 0.8, 12), { closed: true }),
+    onFloor(1.2, circle(10.6, 8.2, 0.8, 12), { closed: true }),
+  ],
+  64,
+  4,
+);
+
+export const OpenSourceIso = makeIcon(
+  "OpenSourceIso",
+  [
+    ...extrude("xy", rect(3, 0, 10, 4), 0, 0.8),
+    ...extrude("xz", rect(5.4, 1.4, 7.6, 3.6), 0.8, 0.9),
+    ...extrude("xz", rounded(0, 3.6, 13, 11.2, 0.9), 1, 0.9, { smooth: true }),
+    onFace(1.9, circle(4.4, 5.4, 0.75, 12), { closed: true }),
+    onFace(1.9, circle(4.4, 9.2, 0.75, 12), { closed: true }),
+    onFace(1.9, circle(8.6, 8, 0.75, 12), { closed: true }),
+    onFace(1.9, [[4.4, 6.15], [4.4, 8.45]]),
+    onFace(1.9, [[8.6, 7.25], [8.6, 6.6], [4.4, 6.6]]),
+  ],
+  64,
+  4,
+);
+
 /** Large empty-state illustration for "no chats". */
 export const EmptyChatsIso = makeIcon(
   "EmptyChatsIso",

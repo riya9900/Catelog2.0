@@ -2,11 +2,11 @@ import { createClient, type GenericCtx } from "@convex-dev/better-auth";
 import { convex } from "@convex-dev/better-auth/plugins";
 import type { BetterAuthOptions } from "better-auth";
 import { betterAuth } from "better-auth";
-import { mcp } from "better-auth/plugins";
+import { emailOTP, mcp } from "better-auth/plugins";
 import { components } from "../_generated/api";
 import type { DataModel } from "../_generated/dataModel";
 import authConfig from "../auth.config";
-import { resetPasswordEmail, sendEmail, verificationEmail } from "./email";
+import { otpEmail, resetPasswordEmail, sendEmail } from "./email";
 import schema from "./schema";
 
 // Better Auth Component
@@ -71,16 +71,18 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
     },
     emailAndPassword: {
       enabled: true,
+      requireEmailVerification: true,
+      autoSignIn: false, // no session until the email OTP is verified
       sendResetPassword: async ({ user, url }: any) => {
         await sendEmail({ to: user.email, ...resetPasswordEmail(user.name, url) });
       },
     },
     emailVerification: {
-      sendOnSignUp: true,
+      // Do NOT auto-send on sign-up: better-auth fires that send in the background and Convex
+      // HTTP actions kill un-awaited work when the response returns, so the OTP mail never goes
+      // out. The client explicitly calls emailOtp.sendVerificationOtp (awaited) after sign-up.
+      sendOnSignUp: false,
       autoSignInAfterVerification: true,
-      sendVerificationEmail: async ({ user, url }: any) => {
-        await sendEmail({ to: user.email, ...verificationEmail(user.name, url) });
-      },
     },
     socialProviders: providers,
     account: {
@@ -90,6 +92,19 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
     },
     plugins: [
       convex({ authConfig }) as any,
+      // 6-digit email OTP used to verify email/password sign-ups.
+      emailOTP({
+        otpLength: 6,
+        expiresIn: 600,
+        allowedAttempts: 5,
+        overrideDefaultEmailVerification: true,
+        async sendVerificationOTP({ email, otp, type }: any) {
+          // Log first so the code is visible in Convex logs even if the email fails.
+          console.log(`[otp] ${type} code for ${email}: ${otp}`);
+          await sendEmail({ to: email, ...otpEmail(otp, type) });
+          console.log(`[otp] email sent to ${email}`);
+        },
+      }) as any,
       // OAuth 2.1 authorization server for MCP clients (Claude Code, Codex, ...).
       // Users sign in at /auth, then approve the client on /oauth/consent.
       mcp({

@@ -215,24 +215,26 @@ export default function MyAgentsPage() {
                 <Loupe />
               </div>
 
-              <div className="flex items-center gap-3 -mt-4">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setOpen(true)}
-                  className="h-9 rounded-md px-4 text-xs font-medium cursor-pointer"
-                >
-                  Add agent manually
-                </Button>
-
-                <RainbowButton
-                  type="button"
-                  size="sm"
-                  onClick={() => setOpen(true)}
-                  className="h-9 rounded-md px-4 text-xs font-medium cursor-pointer"
-                >
-                  Register with AI
-                </RainbowButton>
+              <div className="flex flex-col items-center gap-2 -mt-4">
+                <div className="flex items-center gap-3">
+                  <Button
+                    type="button"
+                    onClick={() => setOpen(true)}
+                    className="h-9 rounded-md px-4 text-xs font-medium cursor-pointer"
+                  >
+                    Add Agent
+                  </Button>
+                  {/* Demo UI only: skills registration comes later. */}
+                  <Button
+                    type="button"
+                    className="h-9 rounded-md px-4 text-xs font-medium cursor-pointer"
+                  >
+                    Register Agent Skill
+                  </Button>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Agents: SDK · No-Code · Open-source
+                </p>
               </div>
             </div>
           </>

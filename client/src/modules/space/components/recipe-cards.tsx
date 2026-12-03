@@ -10,9 +10,9 @@ interface Recipe {
   Art: React.ElementType;
 }
 
-/* Shared tokens for the animated illustrations (all neutral + one orange accent) */
-const ACCENT = "#f97316";
-const ACCENT_SOFT = "#fed7aa";
+/* Shared tokens for the animated illustrations (all neutral + one violet accent) */
+const ACCENT = "#6d5ef0";
+const ACCENT_SOFT = "#c4b5fd";
 
 function ResearchArt() {
   return (

@@ -3,12 +3,12 @@
 import Link from "next/link";
 import { ArrowRight, Crown, Trophy } from "lucide-react";
 
-/** Yellow, interactive "View Leaderboard" card for the sidebar footer. */
+/** Violet, interactive "View Leaderboard" card for the sidebar footer. */
 export function LeaderboardBanner() {
   return (
     <Link
       href="/leaderboard"
-      className="group/lb relative flex h-full flex-col overflow-hidden rounded-lg border border-amber-200 bg-gradient-to-br from-white via-amber-50 to-yellow-200 px-3 py-4 text-black shadow-2xs transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-amber-300/40 active:translate-y-0"
+      className="group/lb relative flex h-full flex-col overflow-hidden rounded-lg border border-violet-200 bg-gradient-to-br from-white via-violet-50 to-violet-200 px-3 py-4 text-black shadow-2xs transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-violet-300/40 active:translate-y-0"
     >
       {/* shimmer sweep on hover */}
       <span
@@ -20,7 +20,7 @@ export function LeaderboardBanner() {
       <svg
         aria-hidden="true"
         viewBox="0 0 160 120"
-        className="pointer-events-none absolute -right-3 -bottom-3 h-28 w-36 text-amber-500/20 transition-transform duration-500 group-hover/lb:scale-110 group-hover/lb:-rotate-3"
+        className="pointer-events-none absolute -right-3 -bottom-3 h-28 w-36 text-violet-500/20 transition-transform duration-500 group-hover/lb:scale-110 group-hover/lb:-rotate-3"
       >
         <circle
           cx="120"

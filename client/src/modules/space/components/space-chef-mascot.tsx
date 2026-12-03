@@ -1,18 +1,18 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { Mascot } from "page-mascot";
+// import { Mascot } from "page-mascot"; // mascot disabled for a more professional look
 import { AnimatePresence, motion } from "framer-motion";
 import { ChefBottomInput } from "./chef-bottom-input";
 import { useRouter } from "next/navigation";
 import { ChefMessages, useChefChat } from "./chef-chat";
 import { ChefChatActions } from "./chef-chat-actions";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+// import {
+//   Tooltip,
+//   TooltipContent,
+//   TooltipProvider,
+//   TooltipTrigger,
+// } from "@/components/ui/tooltip";
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
 import { RecipeCards } from "./recipe-cards";
@@ -180,8 +180,8 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
     setSent(true);
     void chat.send(id, text);
   };
-  const [tooltipOpen, setTooltipOpen] = useState(false);
-  const hideTimerRef = useRef<NodeJS.Timeout | null>(null);
+  // const [tooltipOpen, setTooltipOpen] = useState(false);
+  // const hideTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const [promptInput, setPromptInput] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -220,23 +220,23 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
     return () => clearTimeout(timer);
   }, [charIndex, isDeleting, stringIndex]);
 
-  const handleMascotClick = () => {
-    setTooltipOpen(true);
-    if (hideTimerRef.current) {
-      clearTimeout(hideTimerRef.current);
-    }
-    hideTimerRef.current = setTimeout(() => {
-      setTooltipOpen(false);
-    }, 3200);
-  };
+  // const handleMascotClick = () => {
+  //   setTooltipOpen(true);
+  //   if (hideTimerRef.current) {
+  //     clearTimeout(hideTimerRef.current);
+  //   }
+  //   hideTimerRef.current = setTimeout(() => {
+  //     setTooltipOpen(false);
+  //   }, 3200);
+  // };
 
-  useEffect(() => {
-    return () => {
-      if (hideTimerRef.current) {
-        clearTimeout(hideTimerRef.current);
-      }
-    };
-  }, []);
+  // useEffect(() => {
+  //   return () => {
+  //     if (hideTimerRef.current) {
+  //       clearTimeout(hideTimerRef.current);
+  //     }
+  //   };
+  // }, []);
 
   const handleSelectRecipe = (recipePrompt: string) => {
     setPromptInput(recipePrompt);
@@ -262,7 +262,7 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
   return (
     <div className="relative w-full h-full flex flex-col select-none">
       {sent && <ChefChatActions onClear={clearChat} />}
-      <div className="flex-1 min-h-0 flex flex-col overflow-y-auto px-4 py-4 md:py-6 2xl:py-10 scrollbar-thin">
+      <div className="flex-1 min-h-0 flex flex-col overflow-y-auto px-4 py-4 md:py-6 2xl:py-14 scrollbar-thin">
         <motion.div
           layout
           className={`max-w-4xl 2xl:max-w-5xl w-full mx-auto flex flex-col items-center ${sent ? "mt-0 flex-1" : "my-auto"}`}
@@ -274,6 +274,7 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
             transition={{ duration: 0.5, ease: "easeOut" }}
             className="relative flex flex-col items-center mb-3 2xl:mb-5"
           >
+            {/* Chef mascot disabled: keeps the home page serious and professional.
             <TooltipProvider>
               <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
                 <TooltipTrigger
@@ -307,8 +308,9 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
                 </TooltipContent>
               </Tooltip>
             </TooltipProvider>
+            */}
 
-            <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-2">
+            <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2">
               {/* <h2 className="text-sm md:text-base 2xl:text-lg font-medium text-foreground tracking-tight">
               What are we cooking up today?
             </h2> */}
@@ -316,7 +318,7 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
                 <button
                   type="button"
                   onClick={() => router.push("/space/connect")}
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border dark:border-neutral-800 bg-linear-to-br from-white via-white to-neutral-300 px-3 py-1 text-[11px] 2xl:text-xs font-medium text-foreground tracking-tight shadow-2xs transition-all duration-150 hover:bg-neutral-100/60 dark:hover:bg-neutral-900 active:scale-[0.98]"
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border dark:border-neutral-800 bg-linear-to-br from-white via-white to-neutral-300 dark:from-neutral-900 dark:via-neutral-900 dark:to-neutral-800 px-3 py-1 text-[11px] 2xl:text-xs font-medium text-foreground tracking-tight shadow-2xs transition-all duration-150 hover:bg-neutral-100/60 dark:hover:bg-neutral-900 active:scale-[0.98]"
                 >
                   Plug your agent into catelog
                   <span className="flex items-center gap-1.5">
@@ -337,13 +339,13 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
           <Fade show={!sent} delay={0.24}>
             {/* Ultra-slim Linear-Style Input Bar */}
             <div
-              className={`relative w-full mb-5 mt-4 transition-[max-width] duration-1000 ease-in-out ${
-                promptInput.length > 0 ? "max-w-3xl" : "max-w-2xl"
-              }`}
+              className={`relative w-full mb-5 mt-4 transition-[max-width] duration-1000 ease-in-out ${promptInput.length > 0 ? "max-w-3xl" : "max-w-2xl"
+                }`}
             >
               {/* Outer ring (Cloudflare-style) */}
-              <div className="rounded-2xl! border border-border/30 dark:border-neutral-800/80 bg-gray-100 dark:bg-neutral-900/40 p-1">
-                <div className="relative group rounded-xl! border border-border/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 pl-4 pr-1.5 py-2 2xl:py-2.5 shadow-2xs transition-all duration-200 focus-within:border-neutral-400 dark:focus-within:border-neutral-600 focus-within:bg-background focus-within:shadow-xs flex items-center gap-2">
+              {/* Outer ring: grey border, rounded-md */}
+              <div className="rounded-md! border border-neutral-300 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-900/40 p-1.5 transition-colors duration-200 focus-within:border-neutral-400 dark:focus-within:border-neutral-500">
+                <div className="relative group rounded-sm! border border-border/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 pl-4 pr-1.5 py-2 2xl:py-2.5 shadow-2xs transition-all duration-200 focus-within:border-neutral-400 dark:focus-within:border-neutral-600 focus-within:bg-background focus-within:shadow-xs flex items-center gap-2">
                   <input
                     ref={inputRef}
                     type="text"

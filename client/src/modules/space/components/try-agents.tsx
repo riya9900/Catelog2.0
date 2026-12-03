@@ -66,7 +66,7 @@ export function TryAgents() {
   const cards = [...real, ...DEMO_AGENTS.slice(0, 3 - real.length)];
 
   return (
-    <div className="w-full mb-5 2xl:mb-7">
+    <div className="w-full mb-5 2xl:mb-7 mt-10">
       <div className="flex items-center justify-between mb-2 2xl:mb-2.5 px-1">
         <span className="text-xs font-semibold uppercase tracking-wider flex items-center gap-1.5">
           <Brain className="size-3 2xl:size-3.5 text-muted-foreground" />

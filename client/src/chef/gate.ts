@@ -1,6 +1,7 @@
 import { Ratelimit } from "@upstash/ratelimit";
 import { getRedis } from "@/lib/redis/client";
 import { getToken } from "@/lib/auth-server";
+import { isTestingMode, TESTING_USER_ID } from "./testing";
 
 /** Questions one user may send the chef per window. Approval answers (resume) are not counted. */
 export const CHEF_LIMIT = 5;
@@ -16,7 +17,7 @@ function subjectOf(jwt: string): string | null {
   }
 }
 
-export type ChefGate = { ok: true; token: string; userId: string } | { ok: false; response: Response };
+export type ChefGate = { ok: true; token: string; userId: string; testing: boolean } | { ok: false; response: Response };
 
 /**
  * Gate in front of the chef route: only a signed-in user gets through (guests and missing sessions get 401 with
@@ -26,9 +27,11 @@ export async function chefAuth(): Promise<ChefGate> {
   const token = await getToken();
   const userId = token ? subjectOf(token) : null;
   if (!token || !userId) {
+    // dev testing mode: a guest may talk to the chef (nothing is saved for them)
+    if (isTestingMode()) return { ok: true, token: "", userId: TESTING_USER_ID, testing: true };
     return { ok: false, response: Response.json({ error: "You need to log in first.", code: "LOGIN_REQUIRED" }, { status: 401 }) };
   }
-  return { ok: true, token, userId };
+  return { ok: true, token, userId, testing: false };
 }
 
 let limiter: Ratelimit | null | undefined;

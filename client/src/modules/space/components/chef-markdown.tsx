@@ -4,9 +4,15 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 /** Renders the chef's reply: bold, lists, tables, code and links, styled to match the chat. Raw HTML is not allowed. */
-export function ChefMarkdown({ children }: { children: string }) {
+export function ChefMarkdown({ children, compact = false }: { children: string; compact?: boolean }) {
   return (
-    <div className="flex flex-col gap-3 text-[15px] leading-relaxed text-foreground">
+    <div
+      className={
+        compact
+          ? "flex flex-col gap-2 text-[13px] leading-6 text-muted-foreground"
+          : "flex flex-col gap-3 text-[15px] leading-relaxed text-foreground"
+      }
+    >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{

@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { ConvexHttpClient } from "convex/browser";
-import { HumanMessage } from "@langchain/core/messages";
+import { type BaseMessage, HumanMessage } from "@langchain/core/messages";
 import { Command } from "@langchain/langgraph";
 import { api } from "../../../../../convex/_generated/api";
 import type { Id } from "../../../../../convex/_generated/dataModel";
@@ -9,8 +9,12 @@ import { z } from "zod";
 import { chefAuth, chefRateLimit } from "@/chef/gate";
 import { getChefGraph } from "@/chef/graph";
 import { REFUSAL_TEXT } from "@/chef/guard/node";
-import { ChatOutbox } from "@/chef/outbox";
-import { chefRequest, createGuardGate } from "@/chef/tools/context";
+import { regexGuard } from "@/chef/guard/regex";
+import { compactionInFlight, maybeCompact } from "@/chef/context/compact";
+import { findAgents } from "@/chef/tools/find-agents";
+import { ChatOutbox, type OutMessage } from "@/chef/outbox";
+import { parseTestFault } from "@/chef/testing";
+import { chefRequest, createGuardGate, type ChefRequest, type HeavyEvent } from "@/chef/tools/context";
 
 export const maxDuration = 300;
 
@@ -27,9 +31,65 @@ const ResumeBody = z.object({
     reason: z.string().trim().max(300).optional(),
   }),
 });
-const Body = z.union([TextBody, ResumeBody]);
+/** Rewind: go back to the state just before this user message (it and everything after it are removed). */
+const RewindBody = z.object({ rewind: z.object({ messageId: z.string().uuid() }) });
+const Body = z.union([TextBody, ResumeBody, RewindBody]);
 
 const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+const sseHeaders = {
+  "Content-Type": "text/event-stream; charset=utf-8",
+  "Cache-Control": "no-store, no-transform",
+  Connection: "keep-alive",
+  "X-Accel-Buffering": "no",
+};
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const isDev = process.env.NODE_ENV !== "production";
+/** Saved trace size cap (a Convex document is limited to 1 MB). */
+const MAX_META = 400_000;
+
+/** One step of the turn's trace, with server-measured timing and what it returned. */
+/** Keys that name or describe the model; they go to the server console, never to the browser or the saved trace. */
+const PRIVATE_KEYS = new Set(["model", "tier", "modelKind", "modelErrors"]);
+function publicDetail(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(publicDetail);
+  if (v && typeof v === "object")
+    return Object.fromEntries(Object.entries(v).filter(([k]) => !PRIVATE_KEYS.has(k)).map(([k, x]) => [k, publicDetail(x)]));
+  return v;
+}
+
+type TraceStep = { id: string; label: string; status: "running" | "done" | "error"; durationMs?: number; detail?: unknown };
+/** Everything the browser was shown for this turn, saved with the user's message so a reload shows it again. */
+type TurnLog = { steps: TraceStep[]; blocks: Record<string, unknown>[] };
+
+/** Applies one live event to the turn log, the same way the browser does. */
+function record(log: TurnLog, event: string, data: Record<string, unknown>) {
+  if (event === "trace") {
+    const i = log.steps.findIndex((s) => s.id === data.id);
+    const next = { ...(i === -1 ? {} : log.steps[i]), ...data } as TraceStep;
+    if (i === -1) log.steps.push(next);
+    else log.steps[i] = next;
+    return;
+  }
+  const kind = event === "reasoning" || event === "reasoning_end" ? "reasoning" : event;
+  if (!["reasoning", "tool", "agents", "runs"].includes(kind)) return;
+  const i = log.blocks.findIndex((b) => b.kind === kind && b.id === data.id);
+  const old = i === -1 ? undefined : log.blocks[i];
+  let next: Record<string, unknown>;
+  if (event === "reasoning") next = { kind, id: data.id, done: false, ...old, text: `${(old?.text as string) ?? ""}${data.text as string}` };
+  else if (event === "reasoning_end") next = { kind, id: data.id, text: "", ...old, done: true, durationMs: data.durationMs };
+  else next = { ...old, kind, ...data };
+  if (i === -1) log.blocks.push(next);
+  else log.blocks[i] = next;
+}
+
+/** Stop or failure: nothing in the saved trace is left spinning. */
+function settle(log: TurnLog, stopped: boolean) {
+  for (const s of log.steps) if (s.status === "running") s.status = stopped ? "done" : "error";
+  for (const b of log.blocks) {
+    if (b.kind === "tool" && (b.status === "running" || b.status === "queued")) b.status = "stopped";
+    if (b.kind === "reasoning" && !b.done) b.done = true;
+  }
+}
 
 export async function POST(req: Request, { params }: { params: Promise<{ chatId: string }> }) {
   const t0 = performance.now();
@@ -39,29 +99,68 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
   if (!z.string().uuid().safeParse(chatId).success || !parsed.success) {
     return Response.json({ error: "Bad request" }, { status: 400 });
   }
-  const isResume = "resume" in parsed.data;
-  const messageId = "resume" in parsed.data ? crypto.randomUUID() : parsed.data.messageId;
-  const text = "resume" in parsed.data ? "" : parsed.data.text;
+  const body = parsed.data;
+  const isResume = "resume" in body;
+  const isRewind = "rewind" in body;
+  const messageId = "messageId" in body ? body.messageId : crypto.randomUUID();
+  const rawText = "text" in body ? body.text : "";
 
-  // build/open the graph while the session token is being fetched: neither waits for the other
+  // the graph is compiled once per process (at boot); this only picks it up
   const graphPromise = getChefGraph();
-  graphPromise.catch(() => {}); // a failure is reported inside the stream below
+  graphPromise.catch(() => {}); // a failure is reported below
   const gate = await chefAuth();
   const tAuth = ms();
   if (!gate.ok) return gate.response;
-  const { token, userId } = gate;
-  // 5 new questions per minute per user; answering an approval card is not a question
-  if (!isResume) {
+  const { token, userId, testing } = gate;
+  // 5 new questions per minute per user; approval answers and rewinds are not questions
+  if (!isResume && !isRewind) {
     const limited = await chefRateLimit(userId);
     if (limited) return limited;
   }
 
   const convex = new ConvexHttpClient(process.env.NEXT_PUBLIC_CONVEX_URL!);
-  convex.setAuth(token);
-  const outbox = new ChatOutbox(convex, chatId, text.slice(0, 60) || "New chat");
-  const threadConfig = { configurable: { thread_id: `${userId}:${chatId}` } };
+  if (token) convex.setAuth(token);
+  // a testing guest has no Convex identity: nothing is saved for them
+  const realOutbox = new ChatOutbox(convex, chatId, rawText.slice(0, 60) || "New chat");
+  const outbox = testing ? { push: (_m: OutMessage) => {}, idle: () => Promise.resolve() } : realOutbox;
+  const threadId = `${userId}:${chatId}`;
+  const threadConfig = { configurable: { thread_id: threadId } };
 
-  // HITL: a run approval this thread is paused on, if any
+  // ── Layer 0: regex guard. Cheap attacks are refused before any model or checkpoint sees them. ──
+  const fault = parseTestFault(rawText);
+  let text = fault.text;
+  if (!isResume && !isRewind) {
+    const tRegex = performance.now();
+    const v = regexGuard(text);
+    const regexMs = Math.round((performance.now() - tRegex) * 100) / 100;
+    if (!v.ok) {
+      console.log(`[chef:guard:regex] chat=${chatId} blocked reason=${v.reason} ms=${ms()}`);
+      const now = Date.now();
+      const refusalId = crypto.randomUUID();
+      const check: TraceStep = {
+        id: "check",
+        label: "Checking query",
+        status: "done",
+        durationMs: ms(),
+        detail: { regex: { blocked: true, reason: v.reason, ms: regexMs }, verdict: { action: "block", reason: `regex:${v.reason}` } },
+      };
+      outbox.push({ messageId, role: "user", kind: "text", text: rawText, createdAt: now });
+      outbox.push({ messageId: refusalId, role: "assistant", kind: "refusal", text: REFUSAL_TEXT, durationMs: ms(), createdAt: now + 1 });
+      if (!testing) {
+        after(async () => {
+          await outbox.idle();
+          await convex.mutation(api.chat.setMeta, { chatId, messageId, meta: JSON.stringify({ steps: [check], blocks: [] }) }).catch(() => {});
+        });
+      }
+      const frames =
+        sse("trace", check) +
+        sse("message", { id: refusalId, role: "assistant", kind: "refusal", text: REFUSAL_TEXT, durationMs: ms(), createdAt: now + 1 }) +
+        sse("done", {});
+      return new Response(frames, { headers: sseHeaders });
+    }
+    text = v.text;
+  }
+
   let graph: Awaited<ReturnType<typeof getChefGraph>>;
   try {
     graph = await graphPromise;
@@ -69,17 +168,71 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
     console.error("[chef] graph unavailable:", e);
     return Response.json({ error: "Chef is unavailable" }, { status: 503 });
   }
+
+  // a background compaction for this chat is finishing: give it a moment so this turn sees the compact history
+  const compacting = compactionInFlight(threadId);
+  if (compacting) await Promise.race([compacting, sleep(4000)]);
+
   const snap = await graph.getState(threadConfig);
   const pending =
-    (snap.values as { proposal?: PendingProposal | null })?.proposal &&
-    snap.tasks?.some((t) => (t.interrupts?.length ?? 0) > 0)
-      ? ((snap.values as { proposal: PendingProposal }).proposal)
+    (snap.values as { proposal?: PendingProposal | null })?.proposal && snap.tasks?.some((t) => (t.interrupts?.length ?? 0) > 0)
+      ? (snap.values as { proposal: PendingProposal }).proposal
       : null;
+
+  // ── Rewind: fork the thread from the checkpoint just before that user message ──
+  if (isRewind) {
+    if (pending && Date.now() <= pending.expiresAt) {
+      return Response.json({ error: "Approve or deny the agent run first.", code: "PENDING_APPROVAL" }, { status: 409 });
+    }
+    const target = body.rewind.messageId;
+    let stage = "history";
+    try {
+      // history is newest first; the last snapshot holding the message is where it entered the thread
+      const history: Awaited<ReturnType<typeof graph.getState>>[] = [];
+      for await (const s of graph.getStateHistory(threadConfig, { limit: 400 })) history.push(s);
+      const has = (s: (typeof history)[number]) => ((s.values as { messages?: BaseMessage[] }).messages ?? []).find((m) => m.id === target);
+      let enteredAt = -1;
+      history.forEach((s, i) => {
+        if (has(s)) enteredAt = i;
+      });
+      let human = "";
+      if (enteredAt === -1) {
+        // the chef no longer has it (server restarted on in-memory checkpoints): still rewind the chat itself
+        console.warn(`[chef:rewind] chat=${chatId} message ${target} is not in the checkpoint history (${history.length} snapshots); rewinding the chat only`);
+      } else {
+        const msg = has(history[enteredAt]);
+        human = typeof msg?.content === "string" ? msg.content : "";
+        // the end of the previous turn: the next older snapshot with nothing left to run
+        const before = history.slice(enteredAt + 1).find((s) => s.next.length === 0);
+        stage = "fork";
+        if (before) {
+          // a new head checkpoint copied from that state; "hitl" leads to END, so nothing is left to run
+          await graph.updateState(before.config, { proposal: null }, "hitl");
+        } else {
+          // it was the first message: start the thread over
+          const saver = graph.checkpointer as { deleteThread?: (id: string) => Promise<void> } | undefined;
+          await saver?.deleteThread?.(threadId);
+        }
+      }
+      stage = "chat";
+      if (!testing) await convex.mutation(api.chat.truncateFrom, { chatId, messageId: target });
+      console.log(`[chef:rewind] chat=${chatId} rewound to before message ${target} ms=${ms()}`);
+      return Response.json({ ok: true, text: human });
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      console.error(`[chef:rewind] chat=${chatId} failed at ${stage}:`, e);
+      const why =
+        stage === "chat"
+          ? "Couldn't update the saved chat (is `npx convex dev` running so chat.truncateFrom is deployed?)."
+          : "Couldn't rewind the chef's history.";
+      return Response.json({ error: isDev ? `${why} ${detail}` : "Couldn't rewind. Please try again." }, { status: 500 });
+    }
+  }
 
   /** The answer the graph resumes with, settled in Convex first (approval re-checked against its expiry). */
   let resume: { proposalId: string; decision: "approved" | "denied" | "expired" | "failed"; runIds: string[]; reason?: string } | null = null;
-  if ("resume" in parsed.data) {
-    const r = parsed.data.resume;
+  if ("resume" in body) {
+    const r = body.resume;
     if (!pending || pending.proposalId !== r.proposalId) return Response.json({ error: "Nothing is waiting for approval" }, { status: 409 });
     try {
       const { status } = await convex.mutation(api.chatRuns.decide, {
@@ -112,27 +265,114 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
   const staleProposal = !isResume && pending ? pending : null;
 
   // 1. Save the user's message in the background. Nothing below waits for it.
-  if (!isResume) outbox.push({ messageId, role: "user", kind: "text", text, createdAt: Date.now() });
+  if (!isResume) outbox.push({ messageId, role: "user", kind: "text", text: rawText, createdAt: Date.now() });
 
   const encoder = new TextEncoder();
+  const replyId = crypto.randomUUID();
+  const log: TurnLog = { steps: [], blocks: [] };
+  /** Answer text streamed so far: saved as the reply if the user presses Stop midway. */
+  let partial = "";
+  let replied = false;
+  let stopped = false;
+
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (event: string, data: unknown) => controller.enqueue(encoder.encode(sse(event, data)));
-      // tools read the user's Convex client and what they typed from here, never from the model
-      chefRequest.enterWith({
+      let closed = false;
+      const send = (event: string, data: unknown) => {
+        if (data && typeof data === "object") record(log, event, data as Record<string, unknown>);
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(sse(event, data)));
+        } catch {
+          closed = true; // the browser went away (Stop or closed tab)
+        }
+      };
+
+      // per-turn path state (the instant model races the guard; its tokens are held until the verdict)
+      let path = "pending" as "pending" | "instant" | "dropped";
+      let held = "";
+      let refused = false;
+      const tCheck = ms();
+      let tGuard = 0;
+      let tFirstToken = 0;
+      let tStage = 0;
+      let agentModel = "";
+      let agentTier = "";
+
+      const finalReply = (reply: string) => {
+        if (!reply || replied) return;
+        replied = true;
+        const replyMs = ms();
+        send("message", { id: replyId, role: "assistant", kind: "text", text: reply, durationMs: replyMs, createdAt: Date.now() });
+        outbox.push({ messageId: replyId, role: "assistant", kind: "text", text: reply, durationMs: replyMs, createdAt: Date.now() });
+      };
+
+      const store: ChefRequest = {
         convex,
         chatId,
         lastUserText: text,
         gate: createGuardGate(),
-        // tools may warn the user while they wait (e.g. a slow database); a closed stream is ignored
-        notify: (event, data) => {
-          try {
-            send(event, data);
-          } catch {
-            /* stream already closed */
+        signal: req.signal,
+        testFault: fault.fault,
+        turn: { step: 0 },
+        // tools may warn the user while they wait (e.g. a slow database)
+        notify: (event, data) => send(event, data),
+        // the agent's live events: guard verdict, model, reasoning, tool queue, cards, answer tokens
+        emit: (e: HeavyEvent) => {
+          if (e.t === "guard") return onGuard(e);
+          if (e.t === "agent_model") {
+            agentModel = e.model;
+            agentTier = e.tier;
+            console.log(`[chef:model] chat=${chatId} agent model=${e.model} tier=${e.tier} step=${e.step}`);
+            send("trace", { id: "agent", label: "Agent", status: "running" });
+            return;
           }
+          const { t, ...rest } = e;
+          if (t === "token") {
+            if (!tFirstToken) tFirstToken = ms();
+            partial += (rest as { text: string }).text;
+            send("token", { id: replyId, text: (rest as { text: string }).text });
+          } else send(t, rest);
         },
-      });
+      };
+
+      /** The guard's verdict, the moment the guard node has it (not when the whole first graph step ends). */
+      function onGuard(e: Extract<HeavyEvent, { t: "guard" }>) {
+        tGuard = ms();
+        send("trace", {
+          id: "check",
+          label: "Checking query",
+          status: "done",
+          durationMs: tGuard - tCheck,
+          detail: publicDetail({ regex: { blocked: false }, ...e.detail }),
+        });
+        tStage = ms();
+        if (e.blocked) {
+          // Refused: the fixed reply goes to the browser and to Convex immediately; the held draft is discarded.
+          path = "dropped";
+          refused = true;
+          held = "";
+          const refusalId = crypto.randomUUID();
+          send("message", { id: refusalId, role: "assistant", kind: "refusal", text: REFUSAL_TEXT, durationMs: ms(), createdAt: Date.now() });
+          outbox.push({ messageId: refusalId, role: "assistant", kind: "refusal", text: REFUSAL_TEXT, durationMs: ms(), createdAt: Date.now() });
+        } else if (e.modelKind === "instant") {
+          path = "instant";
+          send("trace", { id: "reply", label: "Reply", status: "running" });
+          if (held) send("token", { id: replyId, text: held });
+          held = "";
+        } else {
+          path = "dropped";
+          held = "";
+          send("trace", { id: "agent", label: "Agent", status: "running" });
+          // search on the user's own words while the agent is still thinking (skipped when no search is needed)
+          const mode = store.signals?.searchMode ?? "task";
+          if (mode === "task") store.speculative = findAgents({ query: text, mode: "task" }).catch(() => null);
+        }
+      }
+
+      // tools and middleware read the user's Convex client and what they typed from here, never from the model
+      chefRequest.enterWith(store);
+
       /** The fixed reply the hitl node wrote, out to the browser and to Convex. */
       const sendHitl = (update: { messages?: Array<{ type?: string; content?: unknown }> }) => {
         const reply = update.messages?.filter((m) => m.type === "ai").at(-1)?.content;
@@ -142,10 +382,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
         send("message", { id, role: "assistant", kind: "text", text: reply, createdAt: at });
         outbox.push({ messageId: id, role: "assistant", kind: "text", text: reply, createdAt: at });
       };
+
       try {
         if (resume) {
-          // 2'. HITL answer: resume the paused graph; only the hitl node runs
-          const run = await graph.stream(new Command({ resume }), { ...threadConfig, streamMode: "updates", durability: "async" });
+          // HITL answer: resume the paused graph; only the hitl node runs
+          const run = await graph.stream(new Command({ resume }), { ...threadConfig, streamMode: "updates", durability: "async", signal: req.signal });
           for await (const update of run) {
             const u = update as Record<string, any>;
             if (u.hitl) sendHitl(u.hitl);
@@ -167,33 +408,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
 
         // 2. The guard starts at once; the browser sees "Checking query" before any network work is done.
         send("trace", { id: "check", label: "Checking query", status: "running" });
-
         const tGraph = ms();
-        let tGuard = 0;
-        let tFirstToken = 0;
-        const replyId = crypto.randomUUID();
-        // The instant model starts together with the guard. Its tokens are held until the verdict is in:
-        // dropped if the turn is refused or is a task, released if it is chit-chat.
-        let path: "pending" | "instant" | "dropped" = "pending";
-        let held = "";
-        let refused = false;
 
         const run = await graph.stream(
           { messages: [new HumanMessage({ content: text, id: messageId })], chatId, userId },
           // threads are namespaced by user, so a guessed chat id can never reach someone else's state
-          { ...threadConfig, streamMode: ["updates", "messages", "custom"], durability: "async" },
+          { ...threadConfig, streamMode: ["updates", "messages"], durability: "async", signal: req.signal },
         );
 
         for await (const chunk of run) {
           const [mode, data] = chunk as [string, any];
-
-          if (mode === "custom") {
-            // live events from the heavy model: reasoning, tool runs, the agent picker, answer tokens
-            const { t, ...rest } = data as { t: string } & Record<string, unknown>;
-            if (t === "token") send("token", { id: replyId, text: rest.text });
-            else send(t, rest);
-            continue;
-          }
 
           if (mode === "messages") {
             const [msg, meta] = data;
@@ -207,68 +431,88 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
           }
 
           const update = data as Record<string, any>;
-          if (update.guard) {
-            tGuard = ms();
-            send("trace", { id: "check", label: "Checking query", status: "done" });
-            if (update.guard.blocked) {
-              // Refused: the fixed reply goes to the browser and to Convex immediately; the held draft is discarded.
-              path = "dropped";
-              refused = true;
-              held = "";
-              const refusalId = crypto.randomUUID();
-              const refusalMs = ms();
-              send("message", { id: refusalId, role: "assistant", kind: "refusal", text: REFUSAL_TEXT, durationMs: refusalMs, createdAt: Date.now() });
-              outbox.push({ messageId: refusalId, role: "assistant", kind: "refusal", text: REFUSAL_TEXT, durationMs: refusalMs, createdAt: Date.now() });
-            } else if (update.guard.modelKind === "instant") {
-              path = "instant";
-              if (held) send("token", { id: replyId, text: held });
-              held = "";
-            } else {
-              path = "dropped";
-              held = "";
-              send("trace", { id: "intent", label: "Understanding intent", status: "running" });
-            }
-          }
-
           if (update.heavy) {
-            const msgs = update.heavy.messages as Array<{ type?: string; content?: unknown; tool_calls?: unknown[] }> | undefined;
-            const last = msgs?.filter((m) => m.type === "ai" && !(m.tool_calls?.length)).at(-1);
-            const reply = typeof last?.content === "string" ? last.content : "";
-            if (reply) {
-              const replyMs = ms();
-              send("message", { id: replyId, role: "assistant", kind: "text", text: reply, durationMs: replyMs, createdAt: Date.now() });
-              outbox.push({ messageId: replyId, role: "assistant", kind: "text", text: reply, durationMs: replyMs, createdAt: Date.now() });
-            }
+            // the agent subgraph returns the whole thread: only this turn's messages (after the user's) count
+            const msgs = (update.heavy.messages ?? []) as Array<{ id?: string; type?: string; content?: unknown; tool_calls?: unknown[] }>;
+            const from = msgs.findIndex((m) => m.id === messageId);
+            const last = msgs
+              .slice(from + 1)
+              .filter((m) => m.type === "ai" && !m.tool_calls?.length)
+              .at(-1);
+            send("trace", {
+              id: "agent",
+              label: "Agent",
+              status: "done",
+              durationMs: ms() - tStage,
+              detail: {
+                complexity: store.signals?.complexity,
+                modelSteps: store.turn.step,
+                toolCalls: store.turn.toolCalls ?? 0,
+                pausedForApproval: !!update.heavy.proposal,
+              },
+            });
+            console.log(`[chef:model] chat=${chatId} agent done model=${agentModel} tier=${agentTier}${store.turn.modelErrors?.length ? ` errors=${JSON.stringify(store.turn.modelErrors)}` : ""}`);
+            finalReply(typeof last?.content === "string" ? last.content : "");
           }
 
-          if (update.finalize) {
-            if (path === "instant") {
-              const reply = update.finalize.messages?.[0]?.content;
-              if (typeof reply === "string" && reply) {
-                const replyMs = ms();
-                send("message", { id: replyId, role: "assistant", kind: "text", text: reply, durationMs: replyMs, createdAt: Date.now() });
-                outbox.push({ messageId: replyId, role: "assistant", kind: "text", text: reply, durationMs: replyMs, createdAt: Date.now() });
-              }
-            } else if (!refused) {
-              send("trace", { id: "intent", label: "Understanding intent", status: "done" });
-            }
+          if (update.finalize && path === "instant") {
+            const reply = update.finalize.messages?.[0]?.content;
+            send("trace", {
+              id: "reply",
+              label: "Reply",
+              status: "done",
+              durationMs: ms() - tStage,
+              detail: { tools: "none (chit-chat)", firstTokenAfterCheckMs: tFirstToken ? tFirstToken - tCheck : null },
+            });
+            if (typeof reply === "string") finalReply(reply);
           }
         }
         send("done", {});
-        console.log(`[chef:latency] chat=${chatId} auth=${tAuth}ms graphReady=${tGraph - tAuth}ms guardDone@${tGuard}ms firstToken@${tFirstToken}ms streamEnd@${ms()}ms`);
+        console.log(
+          `[chef:latency] chat=${chatId} auth=${tAuth}ms graphReady=${tGraph - tAuth}ms guardDone@${tGuard}ms firstToken@${tFirstToken}ms streamEnd@${ms()}ms refused=${refused}`,
+        );
       } catch (e) {
-        console.error("[chef] turn failed:", e);
-        send("error", { message: "Something went wrong. Please try again." });
+        if (req.signal.aborted) {
+          // Stop: keep what was already said, so the chat and the history agree
+          stopped = true;
+          console.log(`[chef] chat=${chatId} stopped by the user after ${ms()}ms (${partial.length} chars streamed)`);
+          if (partial.trim() && !replied) {
+            replied = true;
+            outbox.push({ messageId: replyId, role: "assistant", kind: "text", text: partial, durationMs: ms(), createdAt: Date.now() });
+          }
+        } else {
+          console.error("[chef] turn failed:", e);
+          send("error", { message: "Something went wrong. Please try again." });
+        }
       } finally {
-        controller.close();
+        settle(log, stopped);
+        if (!closed) {
+          closed = true;
+          try {
+            controller.close();
+          } catch {
+            /* already closed */
+          }
+        }
       }
     },
   });
 
-  // Flush whatever is still queued after the response has gone out.
-  after(() => outbox.idle());
-
-  return new Response(stream, {
-    headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" },
+  // After the response: flush the chat copy, save this turn's trace with the user's message, then compact if due.
+  after(async () => {
+    await outbox.idle();
+    if (!testing && !isResume && (log.steps.length || log.blocks.length)) {
+      let meta = JSON.stringify(log);
+      if (meta.length > MAX_META) {
+        for (const b of log.blocks) if (typeof b.output === "string") b.output = `${(b.output as string).slice(0, 500)}…`;
+        meta = JSON.stringify(log).slice(0, MAX_META);
+      }
+      await convex
+        .mutation(api.chat.setMeta, { chatId, messageId, meta })
+        .catch((e) => console.error(`[chef] chat=${chatId} saving the trace failed:`, e instanceof Error ? e.message : e));
+    }
+    if (!isResume) await maybeCompact(graph, threadConfig, chatId);
   });
+
+  return new Response(stream, { headers: sseHeaders });
 }

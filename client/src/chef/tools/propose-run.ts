@@ -35,8 +35,10 @@ const fail = (text: string): ProposeRunResult => ({ ok: false, text });
  * The propose_run tool. It never runs, holds or charges anything: it resolves the agents, has Convex price them
  * (highest tier for tiered plans) against the wallet, and stores an approval card. The graph then pauses (HITL)
  * until the human approves or denies. Never throws.
+ *
+ * `proposalId` is derived from the tool call by the agent runtime, so a retry after a slow first attempt reuses it.
  */
-export async function proposeRun(rawArgs: unknown): Promise<ProposeRunResult> {
+export async function proposeRun(rawArgs: unknown, proposalIdOverride?: string): Promise<ProposeRunResult> {
   const req = chefRequest.getStore();
   if (!req?.chatId) return fail("Running agents is not available in this context. Tell the user something went wrong and to try again.");
 
@@ -63,7 +65,7 @@ export async function proposeRun(rawArgs: unknown): Promise<ProposeRunResult> {
     // Run all or nothing: a half-resolved pair is asked about first
     if (notes.length || ids.length === 0) return fail(`Nothing was proposed.\n${notes.join("\n")}`);
 
-    const proposalId = crypto.randomUUID();
+    const proposalId = proposalIdOverride ?? crypto.randomUUID();
     const res = await req.convex.mutation(api.chatRuns.propose, { chatId: req.chatId, proposalId, agentIds: ids });
     if (!res.ok) return fail(`Nothing was proposed. ${res.problems.join(" ")} Tell the user plainly.`);
 
@@ -88,6 +90,8 @@ export async function proposeRun(rawArgs: unknown): Promise<ProposeRunResult> {
     const msg = e instanceof Error ? e.message : String(e);
     console.error("[chef:propose_run] failed:", msg);
     if (msg === "SEARCH_NOT_CONFIGURED") return fail("Agent lookup is not configured on the server. Tell the user running is unavailable right now.");
+    // a retry after a slow first attempt: that attempt already put the card up
+    if (/already exists|DUPLICATE/i.test(msg)) return fail("The approval card for this run is already shown above. Tell the user to approve or deny it there.");
     return fail("Preparing the run failed because of a temporary error. Tell the user briefly and offer to try again.");
   }
 }

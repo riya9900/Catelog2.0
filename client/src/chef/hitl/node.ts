@@ -1,5 +1,5 @@
 import { interrupt, type GraphNode } from "@langchain/langgraph";
-import { AIMessage, ToolMessage } from "@langchain/core/messages";
+import { AIMessage } from "@langchain/core/messages";
 import { ChefGraphState, HitlDecision } from "../state";
 
 /** The fixed reply for each answer. No model call: the facts are known and nothing here should be reworded. */
@@ -23,9 +23,10 @@ export function hitlReply(d: HitlDecision, names: string[], credits: number): st
 }
 
 /**
- * Human in the loop. The graph stops here with the proposal until the route resumes it with
- * Command({ resume: HitlDecision }); while it waits the route refuses new questions in this chat.
- * The decision was already recorded in Convex (and approved runs held) before the resume.
+ * Human in the loop. The agent already answered the propose_run call with a "card is shown" tool result and stopped;
+ * the graph waits here until the route resumes it with Command({ resume: HitlDecision }). The decision was already
+ * recorded in Convex (and approved runs held) before the resume. Nothing before interrupt() has side effects, so the
+ * replay on resume is safe.
  */
 export const hitlNode: GraphNode<typeof ChefGraphState> = async (state) => {
   const p = state.proposal;
@@ -34,21 +35,6 @@ export const hitlNode: GraphNode<typeof ChefGraphState> = async (state) => {
   const parsed = HitlDecision.safeParse(raw);
   const d: HitlDecision =
     parsed.success && parsed.data.proposalId === p.proposalId ? parsed.data : { proposalId: p.proposalId, decision: "denied", runIds: [] };
-
-  const toolText =
-    d.decision === "approved"
-      ? `The user APPROVED. Credits held; run ids ${d.runIds.join(", ")}. The user fills the agent's input in the chat card; pressing Run sends it to the marketplace, which runs it in the background. ` +
-        "The chat is told automatically when it finishes; do not claim results you have not seen."
-      : d.decision === "failed"
-        ? `The user confirmed but the run could not start. Reason: ${d.reason ?? "unknown"}. Nothing was held or charged. The user was already told and offered other agents; if they say yes, call find_agents (mode "task") for the same task.`
-        : d.decision === "expired"
-          ? "The approval expired unanswered. Nothing was held."
-        : "The user DENIED the run. Nothing was held. Do not propose it again unless they ask.";
-  return {
-    messages: [
-      new ToolMessage({ content: toolText, tool_call_id: p.toolCallId, name: "propose_run" }),
-      new AIMessage(hitlReply(d, p.agentNames, p.totalCredits)),
-    ],
-    proposal: null,
-  };
+  // the reply states the decision, so the model sees it in the history next turn (run ids reach it through the run note)
+  return { messages: [new AIMessage(hitlReply(d, p.agentNames, p.totalCredits))], proposal: null };
 };

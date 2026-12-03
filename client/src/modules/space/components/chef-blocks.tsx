@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Check, ExternalLink, SearchIcon, Star, TerminalIcon } from "lucide-react";
+import { Check, Circle, ExternalLink, Layers, Star, Wrench, X } from "lucide-react";
 import {
   Trace,
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
+  TraceDescription,
   TraceIcon,
   TraceLine,
   TraceTitle,
@@ -23,6 +24,7 @@ import { selectionMessage } from "@/chef/tools/selection";
 import { AgentLogo } from "./agent-logo";
 import { ModelLogos } from "./agent-card";
 import { openRun } from "./runs/run-store";
+import { ChefMarkdown } from "./chef-markdown";
 
 /** Small light-grey dot matrix, used instead of a spinner while the chef works. */
 export function ThinkingMatrix() {
@@ -46,7 +48,9 @@ export type PickAgent = {
   models: { id: string; provider?: string }[];
 };
 
-/** Everything the heavy model shows under a user message, in the order it happened. */
+export type ToolStatus = "queued" | "running" | "done" | "error" | "stopped";
+
+/** Everything the agent shows under a user message, in the order it happened. */
 export type Block =
   | { kind: "reasoning"; id: string; text: string; done: boolean; durationMs?: number }
   | {
@@ -55,8 +59,17 @@ export type Block =
       step: number;
       name: string;
       args: unknown;
-      status: "running" | "done" | "error";
+      status: ToolStatus;
       output?: string;
+      /** 1 on the first try, 2 on the retry (0 while queued). */
+      attempt?: number;
+      maxAttempts?: number;
+      /** Server-measured total time (all attempts), once finished. */
+      durationMs?: number;
+      /** Each attempt with its own time and outcome. */
+      attempts?: { attempt: number; ms: number; outcome: string }[];
+      /** Browser clock when the tool started running (live timer only; not saved). */
+      startedAt?: number;
     }
   | {
       kind: "agents";
@@ -67,6 +80,8 @@ export type Block =
       agents: PickAgent[];
     }
   | { kind: "runs"; id: string; step: number; runs: RunRow[] };
+
+type ToolB = Extract<Block, { kind: "tool" }>;
 
 export type RunRow = {
   id: string;
@@ -107,7 +122,7 @@ function ReasoningBlock({ b }: { b: Extract<Block, { kind: "reasoning" }> }) {
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
-          <p className="whitespace-pre-wrap text-[13px] leading-6">{b.text}</p>
+          <ChefMarkdown compact>{b.text}</ChefMarkdown>
         </TraceCollapsibleContent>
       </TraceCollapsible>
     </Trace>
@@ -126,9 +141,10 @@ function prettyArgs(args: unknown): string {
 
 const TOOL_LABELS: Record<
   string,
-  { running: string; done: (a: Record<string, unknown>) => string; failed: string }
+  { queued: string; running: string; done: (a: Record<string, unknown>) => string; failed: string }
 > = {
   find_agents: {
+    queued: "Search agents",
     running: "Searching agents…",
     done: (a) =>
       a.mode === "name"
@@ -137,6 +153,7 @@ const TOOL_LABELS: Record<
     failed: "Failed to search agents",
   },
   get_agent_details: {
+    queued: "Read agent details",
     running: "Reading agent details…",
     done: (a) => {
       const names = Array.isArray(a.names) ? a.names.map(String) : [];
@@ -145,16 +162,46 @@ const TOOL_LABELS: Record<
     failed: "Failed to read agent details",
   },
   get_run_results: {
+    queued: "Read the run results",
     running: "Reading the run results…",
     done: () => "Read the run results",
     failed: "Failed to read the run results",
   },
   list_my_runs: {
+    queued: "Load your runs",
     running: "Loading your runs…",
     done: () => "Loaded your runs",
     failed: "Failed to load your runs",
   },
+  propose_run: {
+    queued: "Prepare the approval card",
+    running: "Preparing the approval card…",
+    done: () => "Showed the approval card",
+    failed: "Failed to prepare the run",
+  },
 };
+
+function toolTitle(b: ToolB): string {
+  const label = TOOL_LABELS[b.name];
+  const args = (b.args ?? {}) as Record<string, unknown>;
+  switch (b.status) {
+    case "queued":
+      return label?.queued ?? `Run ${b.name}`;
+    case "running":
+      return label?.running ?? `Running ${b.name}…`;
+    case "error":
+      return label?.failed ?? `Failed to run ${b.name}`;
+    case "stopped":
+      return `${label?.queued ?? b.name}: stopped`;
+    default:
+      return label?.done(args) ?? `Ran ${b.name}`;
+  }
+}
+
+/** "Retry (2/2)" while the second attempt runs, and on a result that needed it. */
+function retryLabel(b: ToolB): string | null {
+  return b.attempt && b.maxAttempts && b.attempt > 1 ? `Retry (${b.attempt}/${b.maxAttempts})` : null;
+}
 
 // ─── my runs table ───
 
@@ -229,51 +276,149 @@ function RunsTable({ b }: { b: Extract<Block, { kind: "runs" }> }) {
   );
 }
 
-/** One tool run: a Trace line that opens to the input and the result in code blocks. */
-function ToolBlock({ b }: { b: Extract<Block, { kind: "tool" }> }) {
-  const label = TOOL_LABELS[b.name];
-  const args = (b.args ?? {}) as Record<string, unknown>;
-  const title =
-    b.status === "running"
-      ? (label?.running ?? `Running ${b.name}…`)
-      : b.status === "error"
-        ? (label?.failed ?? `Failed to run ${b.name}`)
-        : (label?.done(args) ?? `Ran ${b.name}`);
-  const Icon = b.name === "find_agents" ? SearchIcon : TerminalIcon;
+/** Live seconds since `startedAt`, ticking while `active`; never restarts because the start comes from the block. */
+function useLiveMs(startedAt: number | undefined, active: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const id = setInterval(() => setNow(Date.now()), 100);
+    return () => clearInterval(id);
+  }, [active]);
+  return startedAt ? Math.max(0, now - startedAt) : 0;
+}
 
+const secs = (ms: number) => (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
+
+/** The input, every attempt, and the result (or error) of a finished tool, as code blocks. */
+function ToolDetails({ b }: { b: ToolB }) {
+  return (
+    <>
+      <CodeBlock size="sm" className="border-0 bg-muted/60 dark:bg-muted/40">
+        <CodeBlockHeader>
+          <CodeBlockTitle>Input</CodeBlockTitle>
+        </CodeBlockHeader>
+        <CodeBlockContent wrap className="max-h-44 overflow-y-auto">{prettyArgs(b.args)}</CodeBlockContent>
+      </CodeBlock>
+      {b.attempts && b.attempts.length > 1 && (
+        <CodeBlock size="sm" className="border-0 bg-muted/60 dark:bg-muted/40">
+          <CodeBlockHeader>
+            <CodeBlockTitle>Attempts</CodeBlockTitle>
+          </CodeBlockHeader>
+          <CodeBlockContent wrap className="max-h-44 overflow-y-auto">
+            {b.attempts.map((a) => `#${a.attempt}  ${secs(a.ms)}  ${a.outcome}`).join("\n")}
+          </CodeBlockContent>
+        </CodeBlock>
+      )}
+      {b.output && (
+        <CodeBlock
+          size="sm"
+          variant={b.status === "error" ? "destructive" : "default"}
+          className="border-0 bg-muted/60 dark:bg-muted/40"
+        >
+          <CodeBlockHeader>
+            <CodeBlockTitle>{b.status === "error" ? "Error" : "Result"}</CodeBlockTitle>
+          </CodeBlockHeader>
+          <CodeBlockContent wrap className="max-h-44 overflow-y-auto">{b.output}</CodeBlockContent>
+        </CodeBlock>
+      )}
+    </>
+  );
+}
+
+/** One tool inside a run: ✓ / ✗ / live, its own time and Retry (2/2); a finished one opens to its details. */
+function ToolItem({ b }: { b: ToolB }) {
+  const live = b.status === "running" || b.status === "queued";
+  const elapsed = useLiveMs(b.startedAt, b.status === "running");
+  const retry = retryLabel(b);
+  const time = live ? (b.status === "running" ? secs(elapsed) : "queued") : b.durationMs !== undefined ? secs(b.durationMs) : null;
+  const failed = b.status === "error";
   const line = (
-    <TraceLine status={b.status === "running" ? "running" : b.status === "error" ? "error" : undefined}>
-      <TraceIcon>{b.status === "running" ? <ThinkingMatrix /> : <Icon />}</TraceIcon>
-      <TraceTitle>{title}</TraceTitle>
+    <TraceLine status={b.status === "running" ? "running" : b.status === "queued" ? "pending" : failed ? "error" : b.status === "stopped" ? "pending" : undefined}>
+      <TraceIcon>
+        {b.status === "running" ? <ThinkingMatrix /> : b.status === "queued" ? <Circle /> : failed || b.status === "stopped" ? <X /> : <Check />}
+      </TraceIcon>
+      <TraceTitle>{toolTitle(b)}</TraceTitle>
+      {(time || retry) && <TraceDescription>{[retry, time].filter(Boolean).join(" · ")}</TraceDescription>}
     </TraceLine>
   );
+  if (live || b.status === "stopped") return line;
+  return (
+    <TraceCollapsible defaultOpen={failed}>
+      <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
+      <TraceCollapsibleContent className="flex flex-col gap-2">
+        <ToolDetails b={b} />
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
+  );
+}
 
-  // nothing to expand until the tool has answered
-  if (b.status === "running") return <Trace>{line}</Trace>;
+const summary = (tools: ToolB[]) => {
+  const live = tools.filter((t) => t.status === "running" || t.status === "queued").length;
+  const failed = tools.filter((t) => t.status === "error").length;
+  const stopped = tools.filter((t) => t.status === "stopped").length;
+  const n = tools.length;
+  if (live) return `Running ${n} tool${n === 1 ? "" : "s"}… ${n - live}/${n} done`;
+  return `Ran ${n} tool${n === 1 ? "" : "s"}${failed ? `, ${failed} failed` : ""}${stopped ? `, ${stopped} stopped` : ""}`;
+};
 
+/**
+ * The agent's tool work for one answer, live from the SSE tool events: a collapsible run ("Ran 4 tools, 1 failed"),
+ * a collapsible suite per model step (its thinking + the tools that step called, run in parallel), and each tool with
+ * ✓/✗, its own server-measured time, Retry (2/2), and its input / attempts / result when opened.
+ */
+function ToolRun({ tools, reasoning }: { tools: ToolB[]; reasoning: Extract<Block, { kind: "reasoning" }>[] }) {
+  const live = tools.some((t) => t.status === "running" || t.status === "queued");
+  const failed = tools.some((t) => t.status === "error");
+  const steps = [...new Set(tools.map((t) => t.step))].sort((x, y) => x - y);
+  const total = tools.reduce((m, t) => m + (t.durationMs ?? 0), 0);
+  const [open, setOpen] = useState(true);
   return (
     <Trace>
-      <TraceCollapsible>
-        <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
-        <TraceCollapsibleContent className="flex flex-col gap-2 border-l pl-4">
-          <CodeBlock size="sm" className="border-0 bg-muted/60 dark:bg-muted/40">
-            <CodeBlockHeader>
-              <CodeBlockTitle>Input</CodeBlockTitle>
-            </CodeBlockHeader>
-            <CodeBlockContent wrap>{prettyArgs(b.args)}</CodeBlockContent>
-          </CodeBlock>
-          {b.output && (
-            <CodeBlock
-              size="sm"
-              variant={b.status === "error" ? "destructive" : "default"}
-              className="border-0 bg-muted/60 dark:bg-muted/40"
-            >
-              <CodeBlockHeader>
-                <CodeBlockTitle>{b.status === "error" ? "Error" : "Result"}</CodeBlockTitle>
-              </CodeBlockHeader>
-              <CodeBlockContent wrap>{b.output}</CodeBlockContent>
-            </CodeBlock>
-          )}
+      <TraceCollapsible open={open} onOpenChange={setOpen}>
+        <TraceCollapsibleTrigger>
+          <TraceLine status={live ? "running" : failed ? "error" : undefined}>
+            <TraceIcon>{live ? <ThinkingMatrix /> : <Wrench />}</TraceIcon>
+            <TraceTitle>{summary(tools)}</TraceTitle>
+            {!live && total > 0 && <TraceDescription>{secs(total)} total</TraceDescription>}
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>
+          <Trace>
+            {steps.map((step) => {
+              const items = tools.filter((t) => t.step === step);
+              const thought = reasoning.find((r) => Number(r.id.slice(1)) === step);
+              const stepLive = items.some((t) => t.status === "running" || t.status === "queued");
+              const stepFailed = items.filter((t) => t.status === "error").length;
+              const body = (
+                <Trace>
+                  {thought && <ReasoningBlock b={thought} />}
+                  {items.map((b) => (
+                    <ToolItem key={b.id} b={b} />
+                  ))}
+                </Trace>
+              );
+              // a single step needs no suite level
+              if (steps.length === 1) return <div key={step}>{body}</div>;
+              const slowest = Math.max(0, ...items.map((t) => t.durationMs ?? 0));
+              return (
+                <TraceCollapsible key={step} defaultOpen>
+                  <TraceCollapsibleTrigger>
+                    <TraceLine status={stepLive ? "running" : stepFailed ? "error" : undefined}>
+                      <TraceIcon>
+                        <Layers />
+                      </TraceIcon>
+                      <TraceTitle>
+                        Step {step + 1}, {items.length} tool{items.length === 1 ? "" : "s"}
+                        {stepFailed ? `, ${stepFailed} failed` : ""}
+                      </TraceTitle>
+                      {!stepLive && slowest > 0 && <TraceDescription>{secs(slowest)}</TraceDescription>}
+                    </TraceLine>
+                  </TraceCollapsibleTrigger>
+                  <TraceCollapsibleContent>{body}</TraceCollapsibleContent>
+                </TraceCollapsible>
+              );
+            })}
+          </Trace>
         </TraceCollapsibleContent>
       </TraceCollapsible>
     </Trace>
@@ -397,13 +542,16 @@ function AgentPicker({
   );
 }
 
-/** Reasoning, tool runs and the agent picker for one user message. */
+/** Reasoning, the tool run and the agent picker / runs table for one user message. */
 export function ChefBlocks({
   blocks,
   onConfirm,
+  part = "all",
 }: {
   blocks: Block[];
   onConfirm: (message: string) => void;
+  /** "process" = thinking + tools (lives inside "Processed in N steps"); "content" = the picker / runs table. */
+  part?: "all" | "process" | "content";
 }) {
   // Within one step the thinking always sits above the tool and the picker, whichever arrived first
   const rank = (b: Block) => (b.kind === "reasoning" ? 0 : b.kind === "tool" ? 1 : 2);
@@ -411,20 +559,31 @@ export function ChefBlocks({
   const ordered = blocks
     .map((b, i) => ({ b, i }))
     .sort((x, y) => stepOf(x.b) - stepOf(y.b) || rank(x.b) - rank(y.b) || x.i - y.i)
-    .map((x) => x.b);
+    .map((x) => x.b)
+    .filter((b) => {
+      const proc = b.kind === "reasoning" || b.kind === "tool";
+      return part === "all" || (part === "process" ? proc : !proc);
+    });
+  if (!ordered.length) return null;
+  const tools = ordered.filter((b): b is ToolB => b.kind === "tool");
+  const toolSteps = new Set(tools.map((t) => t.step));
+  const reasoning = ordered.filter((b): b is Extract<Block, { kind: "reasoning" }> => b.kind === "reasoning");
+  // thinking of a step that called tools lives inside that step of the run
+  const inRun = (b: Block) => b.kind === "reasoning" && toolSteps.has(stepOf(b));
+  let runPlaced = false;
+
   return (
     <div className="flex flex-col gap-2.5 px-1">
-      {ordered.map((b) =>
-        b.kind === "reasoning" ? (
-          <ReasoningBlock key={`${b.kind}-${b.id}`} b={b} />
-        ) : b.kind === "tool" ? (
-          <ToolBlock key={`${b.kind}-${b.id}`} b={b} />
-        ) : b.kind === "runs" ? (
-          <RunsTable key={`${b.kind}-${b.id}`} b={b} />
-        ) : (
-          <AgentPicker key={`${b.kind}-${b.id}`} b={b} onConfirm={onConfirm} />
-        ),
-      )}
+      {ordered.map((b) => {
+        if (b.kind === "tool" || inRun(b)) {
+          if (runPlaced) return null;
+          runPlaced = true;
+          return <ToolRun key="tool-run" tools={tools} reasoning={reasoning.filter(inRun)} />;
+        }
+        if (b.kind === "reasoning") return <ReasoningBlock key={`${b.kind}-${b.id}`} b={b} />;
+        if (b.kind === "runs") return <RunsTable key={`${b.kind}-${b.id}`} b={b} />;
+        return <AgentPicker key={`${b.kind}-${b.id}`} b={b} onConfirm={onConfirm} />;
+      })}
     </div>
   );
 }

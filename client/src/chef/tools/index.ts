@@ -5,7 +5,10 @@ import { ProposeRunArgs, proposeRun, type Proposal } from "./propose-run";
 import { GetRunResultsArgs, getRunResults } from "./get-run-results";
 import { ListMyRunsArgs, listMyRuns, type MyRun } from "./list-my-runs";
 
-/** Declared to the model. The node runs tools itself (so it can stream their progress), via `runTool`. */
+/**
+ * Declared to the model (name, description, schema). The agent's ChefToolRuntime middleware executes them through
+ * `runTool`, so it can time them out, retry once and stream their progress.
+ */
 export const findAgentsTool = tool(async (args) => (await findAgents(args)).text, {
   name: "find_agents",
   description:
@@ -57,10 +60,22 @@ export const getRunResultsTool = tool(async (args) => (await getRunResults(args)
 
 export const CHEF_TOOLS = [findAgentsTool, getAgentDetailsTool, proposeRunTool, listMyRunsTool, getRunResultsTool];
 
+/** How long each tool may take per attempt, and how many retries it gets (timeouts and temporary errors only). */
+export const TOOL_POLICY: Record<string, { timeoutMs: number; retries: number }> = {
+  find_agents: { timeoutMs: 8_000, retries: 1 }, // embedding + vector search
+  get_agent_details: { timeoutMs: 6_000, retries: 1 },
+  list_my_runs: { timeoutMs: 6_000, retries: 1 },
+  get_run_results: { timeoutMs: 8_000, retries: 1 },
+  // same proposal id on the retry, so a slow first attempt can't create a second card
+  propose_run: { timeoutMs: 10_000, retries: 1 },
+};
+
 export type ToolRun = {
   ok: boolean;
   /** Text handed back to the model. */
   text: string;
+  /** A temporary failure (network, database): worth one retry. Logical failures ("no match") are not. */
+  transient?: boolean;
   /** Present for list_my_runs, so the UI can render the runs table. */
   runs?: MyRun[];
   /** Present for find_agents, so the UI can render the picker. */
@@ -69,27 +84,30 @@ export type ToolRun = {
   proposal?: Proposal;
 };
 
+/** The tools report temporary failures in their text (they never throw); this marks them for a retry. */
+const isTransient = (r: { ok: boolean; text: string }) => !r.ok && /temporary error|timed out|try again/i.test(r.text);
+
 /** Run one tool call by name. Unknown tools and bad arguments come back as text, never as exceptions. */
-export async function runTool(name: string, args: unknown): Promise<ToolRun> {
+export async function runTool(name: string, args: unknown, opts: { proposalId?: string } = {}): Promise<ToolRun> {
   if (name === "find_agents") {
     const r = await findAgents(args);
-    return { ok: r.ok, text: r.text, agents: r };
+    return { ok: r.ok, text: r.text, agents: r, transient: isTransient(r) };
   }
   if (name === "get_agent_details") {
     const r = await getAgentDetails(args);
-    return { ok: r.ok, text: r.text };
+    return { ok: r.ok, text: r.text, transient: isTransient(r) };
   }
   if (name === "propose_run") {
-    const r = await proposeRun(args);
-    return { ok: r.ok, text: r.text, proposal: r.proposal };
+    const r = await proposeRun(args, opts.proposalId);
+    return { ok: r.ok, text: r.text, proposal: r.proposal, transient: isTransient(r) };
   }
   if (name === "get_run_results") {
     const r = await getRunResults(args);
-    return { ok: r.ok, text: r.text };
+    return { ok: r.ok, text: r.text, transient: isTransient(r) };
   }
   if (name === "list_my_runs") {
     const r = await listMyRuns(args);
-    return { ok: r.ok, text: r.text, runs: r.runs };
+    return { ok: r.ok, text: r.text, runs: r.runs, transient: isTransient(r) };
   }
   return {
     ok: false,

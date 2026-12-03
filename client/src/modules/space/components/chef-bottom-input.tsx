@@ -1,28 +1,43 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Tip } from "./tip";
 import { motion } from "framer-motion";
-import { ArrowUp, Mic, Plus } from "lucide-react";
+import { ArrowUp, Mic, Plus, Square } from "lucide-react";
 import { ComposerLoader } from "@/components/application/composer-loader/composer-loader";
 
-/** The chat input that rises from the bottom once a first message is sent: sweeping border, plus, mic, send. */
+/** The chat input that rises from the bottom once a first message is sent: sweeping border, plus, mic, send / stop. */
 export function ChefBottomInput({
   onSubmit,
   lockedReason,
+  busy = false,
+  onStop,
+  prefill,
 }: {
   onSubmit: (text: string) => void;
   /** Set while the chef waits on the human (a run approval): typing is paused and this is shown instead. */
   lockedReason?: string;
+  /** The chef is answering: the send button becomes Stop. */
+  busy?: boolean;
+  /** Stop the answer midway. */
+  onStop?: () => void;
+  /** Text to put back in the input (after a rewind); `nonce` makes the same text apply twice. */
+  prefill?: { text: string; nonce: number } | null;
 }) {
   const [text, setText] = useState("");
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     ref.current?.focus();
   }, []);
+  useEffect(() => {
+    if (!prefill) return;
+    setText(prefill.text);
+    ref.current?.focus();
+  }, [prefill]);
 
   const send = () => {
     const t = text.trim();
-    if (!t || lockedReason) return;
+    if (!t || lockedReason || busy) return;
     onSubmit(t);
     setText("");
   };
@@ -45,13 +60,15 @@ export function ChefBottomInput({
         radius={26}
       >
         <div className="flex items-center gap-2 p-1.5">
-          <button
-            type="button"
-            aria-label="Add"
-            className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-amber-50 text-foreground transition-colors hover:bg-amber-100 dark:bg-neutral-800 dark:hover:bg-neutral-700"
-          >
-            <Plus className="size-4" />
-          </button>
+          <Tip label="Add attachment" side="top">
+            <button
+              type="button"
+              aria-label="Add"
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-amber-50 text-foreground transition-colors hover:bg-amber-100 dark:bg-neutral-800 dark:hover:bg-neutral-700"
+            >
+              <Plus className="size-4" />
+            </button>
+          </Tip>
           <input
             ref={ref}
             value={text}
@@ -66,22 +83,39 @@ export function ChefBottomInput({
             placeholder={lockedReason ?? "Ask me anything"}
             className="min-w-0 flex-1 bg-transparent px-1 text-sm text-foreground outline-none placeholder:text-muted-foreground"
           />
-          <button
-            type="button"
-            aria-label="Voice input"
-            className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-background text-foreground transition-colors hover:bg-muted"
-          >
-            <Mic className="size-4" />
-          </button>
-          <button
-            type="button"
-            aria-label="Send"
-            onClick={send}
-            disabled={!text.trim() || !!lockedReason}
-            className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-amber-500 text-white transition-opacity hover:bg-amber-600 disabled:opacity-40"
-          >
-            <ArrowUp className="size-4" />
-          </button>
+          <Tip label="Voice input">
+            <button
+              type="button"
+              aria-label="Voice input"
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-background text-foreground transition-colors hover:bg-muted"
+            >
+              <Mic className="size-4" />
+            </button>
+          </Tip>
+          {busy && onStop ? (
+            <Tip label="Stop response">
+              <button
+                type="button"
+                aria-label="Stop"
+                onClick={onStop}
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85"
+              >
+                <Square className="size-3.5 fill-current" />
+              </button>
+            </Tip>
+          ) : (
+            <Tip label="Send message">
+              <button
+                type="button"
+                aria-label="Send"
+                onClick={send}
+                disabled={!text.trim() || !!lockedReason}
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-amber-500 text-white transition-opacity hover:bg-amber-600 disabled:opacity-40"
+              >
+                <ArrowUp className="size-4" />
+              </button>
+            </Tip>
+          )}
         </div>
       </ComposerLoader>
     </motion.div>

@@ -28,16 +28,16 @@ export const Intent = z.object({
 });
 export type Intent = z.infer<typeof Intent>;
 
-/** Jev guardrail verdict for one user message. */
+/** Guard verdict for one user message. */
 export const Guard = z.object({
   messageIndex: z.number(),
-  jailbreak: z.number(), // noul 0..1
+  jailbreak: z.number(), // probability 0..1
   hijack: z.number(),
   inScope: z.number(),
   route: z.enum(["chitchat", "task"]),
   routeConfidence: z.number(),
   action: z.enum(["allow", "block", "uncertain"]),
-  /** Which GPT answers: instant = GPT_INSTANT_MODEL (chit-chat), heavy = GPT_HEAVY_MODEL (tools and tasks). */
+  /** Which GPT answers: instant = GPT_INSTANT_MODEL (chit-chat), heavy = the tool-using agent. */
   model: z.enum(["instant", "heavy"]),
 });
 export type Guard = z.infer<typeof Guard>;
@@ -122,7 +122,7 @@ export function initialChefState(chatId: string, userId: string): ChefState {
 /** What the graph keeps about a run approval while it waits (the card itself lives in Convex chat_runs). */
 export const PendingProposal = z.object({
   proposalId: z.string(),
-  /** The propose_run call this answers: its ToolMessage is written once the human decides. */
+  /** The propose_run call this answers. */
   toolCallId: z.string(),
   agentNames: z.array(z.string()),
   totalCredits: z.number(),
@@ -144,8 +144,11 @@ export type HitlDecision = z.infer<typeof HitlDecision>;
 
 import { StateSchema, MessagesValue, ReducedValue } from "@langchain/langgraph";
 
+/** Guard verdicts kept in the checkpoint (newest last); older ones are dropped so the blob does not grow forever. */
+const MAX_GUARDS = 20;
+
 export const ChefGraphState = new StateSchema({
-  /** Append-only chat history. */
+  /** Chat history. Old turns are replaced by `summary` in the background (see context/compact.ts). */
   messages: MessagesValue,
   chatId: z.string(),
   userId: z.string(),
@@ -159,16 +162,22 @@ export const ChefGraphState = new StateSchema({
     reducer: (current, update) => ({ ...current, ...update }),
   }),
   spentCredits: new ReducedValue(z.number().default(0), { reducer: (a, b) => a + b }),
-  /** A run approval waiting on the human (HITL). Set by the heavy node, cleared by the hitl node once answered. */
+  /** A run approval waiting on the human (HITL). Set by the agent's propose_run, cleared by the hitl node once answered. */
   proposal: PendingProposal.nullable().default(null),
   /** Set by the guard on every turn: true means the turn is refused and no further step runs. */
   blocked: z.boolean().default(false),
-  /** Which GPT answers this turn (chosen by the guard). */
+  /** Which model answers this turn (chosen by the guard). */
   modelKind: z.enum(["instant", "heavy"]).default("heavy"),
   /** The instant model's answer, produced in parallel with the guard and kept only if the guard allows it. */
   draft: z.string().default(""),
-  /** The guard asked for the hardened system prompt. */
+  /** The guard asked for the hardened system prompt (read by the agent's model middleware). */
   hardened: z.boolean().default(false),
-  guards: new ReducedValue(z.array(Guard).default(() => []), { reducer: (a, b) => [...a, ...b] }),
+  guards: new ReducedValue(z.array(Guard).default(() => []), { reducer: (a, b) => [...a, ...b].slice(-MAX_GUARDS) }),
+  /** Compacted summary of the turns removed from `messages` (important points and facts included). */
+  summary: z.string().default(""),
+  /** User turns that went through the graph; drives background compaction. */
+  turnCount: z.number().default(0),
+  /** turnCount at the last compaction. */
+  compactedAtTurn: z.number().default(0),
 });
 export type ChefGraphState = typeof ChefGraphState.State;

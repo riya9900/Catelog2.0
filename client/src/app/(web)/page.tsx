@@ -2,6 +2,7 @@ import Hero from "@/modules/web/components/Hero";
 import Section1 from "@/modules/web/components/section-1";
 import Section2 from "@/modules/web/components/section-2";
 import HowItWorks from "@/modules/web/components/HowItWorks";
+import SecuritySection from "@/modules/web/components/SecuritySection";
 import CodeDemo from "@/modules/web/components/CodeDemo";
 import Global from "@/modules/web/components/Global";
 import Integrations from "@/modules/web/components/Integrations";
@@ -18,6 +19,7 @@ export default function WebPage() {
       <McpSection />
       <OfferSection />
       <HowItWorks />
+      <SecuritySection />
       <CodeDemo />
       <Global />
       <Integrations />

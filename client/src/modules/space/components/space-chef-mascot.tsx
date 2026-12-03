@@ -141,7 +141,10 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
     chatId ?? null,
   );
   const chat = useChefChat(activeChatId);
-  const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null);
+  const [prefill, setPrefill] = useState<{
+    text: string;
+    nonce: number;
+  } | null>(null);
   /** Rewind to just before a question: the chat and the chef's history go back, and its text returns to the input. */
   const handleRewind = async (m: ChatMsg) => {
     const text = await chat.rewind(m);
@@ -326,7 +329,7 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
                 <button
                   type="button"
                   onClick={() => router.push("/space/connect")}
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border dark:border-neutral-800 bg-linear-to-br from-white via-white to-neutral-300 dark:from-neutral-900 dark:via-neutral-900 dark:to-neutral-800 px-3 py-1 text-[11px] 2xl:text-xs font-medium text-foreground tracking-tight shadow-2xs transition-all duration-150 hover:bg-neutral-100/60 dark:hover:bg-neutral-900 active:scale-[0.98]"
+                  className="inline-flex my-6! cursor-pointer items-center gap-2 rounded-full border border-border dark:border-neutral-800 bg-linear-to-br from-white via-white to-neutral-300 dark:from-neutral-900 dark:via-neutral-900 dark:to-neutral-800 px-3 py-1 text-[11px] 2xl:text-xs font-medium text-foreground tracking-tight shadow-2xs transition-all duration-150 hover:bg-neutral-100/60 dark:hover:bg-neutral-900 active:scale-[0.98]"
                 >
                   Plug your agent into catelog
                   <span className="flex items-center gap-1.5">
@@ -347,8 +350,9 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
           <Fade show={!sent} delay={0.24}>
             {/* Ultra-slim Linear-Style Input Bar */}
             <div
-              className={`relative w-full mb-5 mt-4 transition-[max-width] duration-1000 ease-in-out ${promptInput.length > 0 ? "max-w-3xl" : "max-w-2xl"
-                }`}
+              className={`relative w-full mb-5 mt-4 transition-[max-width] duration-1000 ease-in-out ${
+                promptInput.length > 0 ? "max-w-3xl" : "max-w-2xl"
+              }`}
             >
               {/* Outer ring (Cloudflare-style) */}
               {/* Outer ring: grey border, rounded-md */}

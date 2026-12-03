@@ -51,7 +51,7 @@ export function ChefBottomInput({
     >
       <ComposerLoader
         className="mx-auto max-w-3xl"
-        colors={["#fde68a", "#fbbf24", "#f59e0b", "#fcd34d"]}
+        colors={["#ddd6fe", "#8b7cf6", "#6d5ef0", "#c4b5fd"]}
         speed={6.5}
         arc={120}
         intensity={0.7}
@@ -64,7 +64,7 @@ export function ChefBottomInput({
             <button
               type="button"
               aria-label="Add"
-              className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-amber-50 text-foreground transition-colors hover:bg-amber-100 dark:bg-neutral-800 dark:hover:bg-neutral-700"
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-violet-50 text-foreground transition-colors hover:bg-violet-100 dark:bg-neutral-800 dark:hover:bg-neutral-700"
             >
               <Plus className="size-4" />
             </button>
@@ -110,7 +110,7 @@ export function ChefBottomInput({
                 aria-label="Send"
                 onClick={send}
                 disabled={!text.trim() || !!lockedReason}
-                className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-amber-500 text-white transition-opacity hover:bg-amber-600 disabled:opacity-40"
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white transition-opacity hover:bg-violet-700 disabled:opacity-40"
               >
                 <ArrowUp className="size-4" />
               </button>

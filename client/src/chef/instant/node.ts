@@ -19,6 +19,7 @@ function getModel() {
     apiKey: process.env.OPENAI_API_KEY ?? process.env.OPENAPI_KEY,
     streaming: true,
     maxCompletionTokens: 700, // room for a structured answer (lists, a short table) without being cut off
+    promptCacheKey: "chef-instant",
     modelKwargs: { reasoning_effort: "low" },
   });
   return model;
@@ -32,15 +33,18 @@ function getModel() {
 export const instantNode: GraphNode<typeof ChefGraphState> = async (state) => {
   const started = Date.now();
   // `hardened` is not known yet when this runs in parallel with the guard, so the note is always safe to include
-  const system = new SystemMessage(INSTANT_SYSTEM_PROMPT + HARDENED_NOTE);
-  // The graph's next step waits for every node in this one, so a draft nobody will use must not hold up the heavy model:
-  // stop as soon as the guard says task or refused.
+  const system = [new SystemMessage(INSTANT_SYSTEM_PROMPT + HARDENED_NOTE)];
+  if (state.summary) system.push(new SystemMessage(`Summary of the earlier conversation:\n${state.summary}`));
+  // The graph's next step waits for every node in this one, so a draft nobody will use must not hold up the agent:
+  // stop as soon as the guard says task or refused (or the user presses Stop).
   const ac = new AbortController();
-  void chefRequest.getStore()?.gate?.promise.then((v) => {
+  const store = chefRequest.getStore();
+  void store?.gate?.promise.then((v) => {
     if (v !== "instant") ac.abort();
   });
+  store?.signal?.addEventListener("abort", () => ac.abort(), { once: true });
   try {
-    const reply = await getModel().invoke([system, ...state.messages.slice(-HISTORY)], { signal: ac.signal });
+    const reply = await getModel().invoke([...system, ...state.messages.slice(-HISTORY)], { signal: ac.signal });
     console.log(`[chef:instant] chat=${state.chatId} model=${chefModelId("instant")} ms=${Date.now() - started}`);
     return { draft: typeof reply.content === "string" ? reply.content : String(reply.text ?? "") };
   } catch (e) {

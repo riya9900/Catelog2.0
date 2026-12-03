@@ -1,68 +1,125 @@
 import { StateGraph, START, END, MemorySaver } from "@langchain/langgraph";
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
+import pg from "pg";
 import { ChefGraphState } from "./state";
 import { finalizeNode, guardNode } from "./guard/node";
 import { instantNode } from "./instant/node";
-import { heavyNode } from "./heavy/node";
+import { getChefAgent } from "./heavy/agent";
 import { hitlNode } from "./hitl/node";
 
-/**
- * Checkpointer + compiled graph, built once per server process. `setup()` creates the checkpoint tables
- * (idempotent) the first time; the Postgres pool is async, so it never blocks the event loop.
- */
 /** The graph itself, independent of where checkpoints live (tests pass an in-memory saver). */
 export function buildChefGraph(checkpointer: BaseCheckpointSaver) {
   // guard and instant start together; finalize waits for both and keeps or drops the draft
-  return new StateGraph(ChefGraphState)
-    .addNode("guard", guardNode)
-    .addNode("instant", instantNode)
-    .addNode("finalize", finalizeNode)
-    .addNode("heavy", heavyNode)
-    .addNode("hitl", hitlNode)
-    .addEdge(START, "guard")
-    .addEdge(START, "instant")
-    .addEdge(["guard", "instant"], "finalize")
-    // refused or chit-chat turns end here; tasks go on to the tool-using model
-    .addConditionalEdges("finalize", (s) => (s.blocked || s.modelKind === "instant" ? END : "heavy"), ["heavy", END])
-    // a run proposal pauses in hitl (interrupt) until the human approves or denies
-    .addConditionalEdges("heavy", (s) => (s.proposal ? "hitl" : END), ["hitl", END])
-    .addEdge("hitl", END)
-    .compile({ checkpointer });
+  return (
+    new StateGraph(ChefGraphState)
+      .addNode("guard", guardNode)
+      .addNode("instant", instantNode)
+      .addNode("finalize", finalizeNode)
+      // the tool-using agent: a createAgent (ReAct) subgraph with middleware; checkpointed every step
+      .addNode("heavy", getChefAgent().graph)
+      .addNode("hitl", hitlNode)
+      .addEdge(START, "guard")
+      .addEdge(START, "instant")
+      .addEdge(["guard", "instant"], "finalize")
+      // refused or chit-chat turns end here; tasks go on to the agent
+      .addConditionalEdges("finalize", (s) => (s.blocked || s.modelKind === "instant" ? END : "heavy"), ["heavy", END])
+      // a run proposal pauses in hitl (interrupt) until the human approves or denies
+      .addConditionalEdges("heavy", (s) => (s.proposal ? "hitl" : END), ["hitl", END])
+      .addEdge("hitl", END)
+      .compile({ checkpointer })
+  );
 }
 
-/** How long Postgres gets to answer before the chef falls back to memory. */
+export type ChefGraph = ReturnType<typeof buildChefGraph>;
+export type ChefGraphInfo = {
+  graph: ChefGraph;
+  checkpointer: "postgres" | "memory";
+  /** Why memory was used, when it was. */
+  fallbackReason?: string;
+  compileMs: number;
+  pool: pg.Pool | null;
+};
+
+/** How long Postgres gets to answer at boot. */
 const PG_CONNECT_TIMEOUT_MS = 6_000;
+const isProd = () => process.env.NODE_ENV === "production";
+/** Memory checkpoints lose paused approvals and thread memory on restart: only allowed outside production unless forced. */
+const memoryAllowed = () => !isProd() || process.env.CHEF_ALLOW_MEMORY === "1";
 
-async function build() {
+const withTimeout = <T>(p: Promise<T>, ms: number, what: string) =>
+  Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${what} did not answer in ${ms}ms`)), ms))]);
+
+type Saver = { saver: BaseCheckpointSaver; kind: "postgres" | "memory"; fallbackReason?: string; pool: pg.Pool | null };
+
+/** Opens the checkpointer once per process (Postgres when reachable; memory in dev otherwise). */
+async function openSaver(): Promise<Saver> {
   const url = process.env.DATABASE_URL;
+  let fallbackReason = "DATABASE_URL is not set";
   if (url) {
-    const checkpointer = PostgresSaver.fromConnString(url);
+    const pool = new pg.Pool({ connectionString: url, max: 10, idleTimeoutMillis: 30_000, connectionTimeoutMillis: PG_CONNECT_TIMEOUT_MS });
     try {
-      await Promise.race([
-        checkpointer.setup(),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`Postgres did not answer in ${PG_CONNECT_TIMEOUT_MS}ms`)), PG_CONNECT_TIMEOUT_MS),
-        ),
-      ]);
-      return buildChefGraph(checkpointer);
+      await withTimeout(pool.query("select 1"), PG_CONNECT_TIMEOUT_MS, "Postgres");
+      const saver = new PostgresSaver(pool);
+      if (isProd()) {
+        // production: tables are created at deploy time (pnpm chef:migrate), never on boot
+        const { rows } = await pool.query<{ t: string | null }>("select to_regclass('public.checkpoints')::text as t");
+        if (!rows[0]?.t) throw new Error("checkpoint tables are missing: run `pnpm chef:migrate` at deploy time");
+      } else {
+        await withTimeout(saver.setup(), PG_CONNECT_TIMEOUT_MS, "Postgres setup"); // dev convenience, idempotent
+      }
+      return { saver, kind: "postgres", pool };
     } catch (e) {
-      checkpointer.end().catch(() => {});
-      console.error("[chef] Postgres checkpointer unreachable, using in-memory checkpoints:", e instanceof Error ? e.message : e);
+      pool.end().catch(() => {});
+      fallbackReason = e instanceof Error ? e.message : String(e);
     }
-  } else {
-    console.error("[chef] DATABASE_URL is not set, using in-memory checkpoints");
   }
-  // Fallback: chats keep working, but paused approvals and thread memory are lost on a server restart.
-  // The chat history the UI shows lives in Convex, so it is not affected.
-  return buildChefGraph(new MemorySaver());
+  if (!memoryAllowed()) {
+    throw new Error(`[chef] Postgres checkpointer unavailable in production (${fallbackReason}). Set CHEF_ALLOW_MEMORY=1 to run without it.`);
+  }
+  console.warn(
+    `\n[chef] ⚠ USING IN-MEMORY CHECKPOINTS: ${fallbackReason}.\n` +
+      "[chef] ⚠ Paused approvals, rewind history and thread memory are lost on every restart. Set DATABASE_URL to fix.\n",
+  );
+  return { saver: new MemorySaver(), kind: "memory", fallbackReason, pool: null };
 }
 
-let graph: ReturnType<typeof build> | undefined;
-export function getChefGraph() {
-  graph ??= build().catch((e) => {
-    graph = undefined; // retry on the next request
+/**
+ * One checkpointer and one graph per server process, kept on globalThis so the instrumentation warm-up and the route
+ * handler (separate bundles) share them and hot reloads never open a second pool. In dev the graph is recompiled when
+ * this module is reloaded (an edit to any chef file), on the same checkpointer, so history survives the edit.
+ */
+const g = globalThis as unknown as { __chefSaver?: Promise<Saver>; __chefGraph?: Promise<ChefGraphInfo>; __chefGraphModule?: object };
+const MODULE = {};
+
+function saver(): Promise<Saver> {
+  g.__chefSaver ??= openSaver().catch((e) => {
+    g.__chefSaver = undefined; // retry on the next request
     throw e;
   });
-  return graph;
+  return g.__chefSaver;
+}
+
+async function build(): Promise<ChefGraphInfo> {
+  const s = await saver();
+  const t = performance.now();
+  const graph = buildChefGraph(s.saver);
+  return { graph, checkpointer: s.kind, fallbackReason: s.fallbackReason, compileMs: Math.round(performance.now() - t), pool: s.pool };
+}
+
+export function getChefGraphInfo(): Promise<ChefGraphInfo> {
+  if (!isProd() && g.__chefGraphModule !== MODULE) {
+    if (g.__chefGraphModule) console.log("[chef] code changed: recompiling the graph (same checkpointer)");
+    g.__chefGraph = undefined;
+    g.__chefGraphModule = MODULE;
+  }
+  g.__chefGraph ??= build().catch((e) => {
+    g.__chefGraph = undefined; // retry on the next request
+    throw e;
+  });
+  return g.__chefGraph;
+}
+
+export async function getChefGraph(): Promise<ChefGraph> {
+  return (await getChefGraphInfo()).graph;
 }

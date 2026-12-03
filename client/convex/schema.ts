@@ -252,6 +252,8 @@ export default defineSchema({
     runId: v.optional(v.string()),
     /** How long the chef took to answer, saved with the reply. */
     durationMs: v.optional(v.number()),
+    /** User messages: that turn's trace (steps, tool calls with results and timings), JSON, so a reload shows it. */
+    meta: v.optional(v.string()),
     createdAt: v.number(),
     /** Position inside one batch, to keep order when createdAt ties. */
     ord: v.number(),

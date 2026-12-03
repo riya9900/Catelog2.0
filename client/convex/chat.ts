@@ -99,6 +99,7 @@ export const messages = query({
         text: r.text,
         durationMs: r.durationMs,
         createdAt: r.createdAt,
+        ...(r.meta ? { meta: r.meta } : {}),
         ...(proposal ? { proposal } : {}),
         ...(r.runId ? { runId: r.runId } : {}),
       });
@@ -161,5 +162,50 @@ export const clearAll = mutation({
       else await ctx.db.delete(c._id);
     }
     return { more };
+  },
+});
+
+/**
+ * Rewind: removes this user message and everything after it from the chat (the chef's checkpoint is forked to the
+ * state before it by the route). Runs and holds started after that point are not touched.
+ */
+export const truncateFrom = mutation({
+  args: { chatId: v.string(), messageId: v.string() },
+  handler: async (ctx, { chatId, messageId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return { removed: 0 };
+    const target = await ctx.db
+      .query("chat_messages")
+      .withIndex("by_chat_message", (q) => q.eq("chatId", chatId).eq("messageId", messageId))
+      .first();
+    if (!target || target.userId !== identity.subject) return { removed: 0 };
+    const later = await ctx.db
+      .query("chat_messages")
+      .withIndex("by_chat_order", (q) => q.eq("chatId", chatId).gte("createdAt", target.createdAt))
+      .collect();
+    let removed = 0;
+    for (const r of later) {
+      if (r.userId !== identity.subject) continue;
+      if (r.createdAt === target.createdAt && r.ord < target.ord && r._id !== target._id) continue;
+      await ctx.db.delete(r._id);
+      removed++;
+    }
+    return { removed };
+  },
+});
+
+/** Saves a turn's trace (steps, tool calls with results and timings) on the user's message, so a reload shows it. */
+export const setMeta = mutation({
+  args: { chatId: v.string(), messageId: v.string(), meta: v.string() },
+  handler: async (ctx, { chatId, messageId, meta }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new ConvexError({ code: "UNAUTHENTICATED", message: "Sign in first." });
+    const row = await ctx.db
+      .query("chat_messages")
+      .withIndex("by_chat_message", (q) => q.eq("chatId", chatId).eq("messageId", messageId))
+      .first();
+    if (!row || row.userId !== identity.subject) return { saved: false };
+    await ctx.db.patch(row._id, { meta: meta.slice(0, 500_000) });
+    return { saved: true };
   },
 });

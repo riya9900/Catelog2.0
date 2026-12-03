@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "convex/react";
-import { Check, Copy, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Check, Copy, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { toast } from "sonner";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import {
@@ -20,8 +20,15 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
+import {
+  CodeBlock,
+  CodeBlockContent,
+  CodeBlockHeader,
+  CodeBlockTitle,
+} from "@/components/ui/code-block";
 import { ChefBlocks, ThinkingMatrix, type Block } from "./chef-blocks";
 import { ChefMarkdown } from "./chef-markdown";
+import { Tip } from "./tip";
 import { RunDoneActions, RunProposalCard, type HitlAnswer, type ProposalView } from "./chef-run-card";
 import { api } from "../../../../convex/_generated/api";
 
@@ -37,8 +44,19 @@ export type ChatMsg = {
   runId?: string;
   /** Milliseconds the chef took, saved with the reply. */
   durationMs?: number;
+  /** User messages: the saved trace of that turn (steps and blocks, JSON), so a reload shows it again. */
+  meta?: string;
 };
-type Step = { id: string; label: string; status: "running" | "done" };
+/** A trace step: server-measured duration and what it returned (shown in a code block). */
+export type Step = {
+  id: string;
+  label: string;
+  status: "running" | "done" | "error";
+  durationMs?: number;
+  detail?: unknown;
+  /** Browser clock when the step started (live timer only). */
+  startedAt?: number;
+};
 
 const fmtTime = (t: number) =>
   new Date(t).toLocaleTimeString(undefined, {
@@ -56,6 +74,10 @@ export function useChefChat(chatId: string | null) {
   const [traces, setTraces] = useState<Record<string, Step[]>>({});
   const [blocks, setBlocks] = useState<Record<string, Block[]>>({});
   const [busy, setBusy] = useState(false);
+  /** Ids removed by a rewind: hidden right away, before Convex catches up. */
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  /** The request in flight, so Stop can abort it. */
+  const inflight = useRef<AbortController | null>(null);
 
   // Clear: no chat selected means nothing left over from the last one
   useEffect(() => {
@@ -63,15 +85,36 @@ export function useChefChat(chatId: string | null) {
       setLocal([]);
       setTraces({});
       setBlocks({});
+      setHidden(new Set());
     }
   }, [chatId]);
+
+  /** Traces saved with each user message (after a reload, or for older turns). Live ones take precedence. */
+  const savedTrace = useMemo(() => {
+    const steps: Record<string, Step[]> = {};
+    const bl: Record<string, Block[]> = {};
+    for (const m of saved ?? []) {
+      const meta = (m as ChatMsg).meta;
+      if (!meta) continue;
+      try {
+        const parsed = JSON.parse(meta) as { steps?: Step[]; blocks?: Block[] };
+        if (parsed.steps?.length) steps[m.id] = parsed.steps;
+        if (parsed.blocks?.length) bl[m.id] = parsed.blocks;
+      } catch {
+        /* a trace cut at the size cap: skip it */
+      }
+    }
+    return { steps, blocks: bl };
+  }, [saved]);
+  const allTraces = useMemo(() => ({ ...savedTrace.steps, ...traces }), [savedTrace, traces]);
+  const allBlocks = useMemo(() => ({ ...savedTrace.blocks, ...blocks }), [savedTrace, blocks]);
 
   const messages = useMemo(() => {
     const byId = new Map<string, ChatMsg>();
     for (const m of local) byId.set(m.id, m);
     for (const m of saved ?? []) byId.set(m.id, m); // the saved copy wins
-    return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt);
-  }, [local, saved]);
+    return [...byId.values()].filter((m) => !hidden.has(m.id)).sort((a, b) => a.createdAt - b.createdAt);
+  }, [local, saved, hidden]);
 
   // An open approval card blocks new questions until it is answered (or runs out)
   const [now, setNow] = useState(() => Date.now());
@@ -126,6 +169,11 @@ export function useChefChat(chatId: string | null) {
     [chatId],
   );
 
+  /** Stop: abort the stream. The server keeps what was already said; unfinished steps are marked stopped here. */
+  const stop = useCallback(() => {
+    inflight.current?.abort();
+  }, []);
+
   const send = useCallback(async function run(
     targetChatId: string,
     text: string,
@@ -143,21 +191,19 @@ export function useChefChat(chatId: string | null) {
     );
     setTraces((t) => ({
       ...t,
-      [id]: [{ id: "check", label: "Checking query", status: "running" }],
+      [id]: [{ id: "check", label: "Checking query", status: "running", startedAt: Date.now() }],
     }));
     setBusy(true);
+    const ac = new AbortController();
+    inflight.current = ac;
 
+    /** Upsert a step; its start time is the first time it was seen running, so its timer never restarts. */
     const setStep = (step: Step) =>
       setTraces((t) => {
         const steps = t[id] ?? [];
         const i = steps.findIndex((s) => s.id === step.id);
-        return {
-          ...t,
-          [id]:
-            i === -1
-              ? [...steps, step]
-              : steps.map((s, j) => (j === i ? step : s)),
-        };
+        const next = { ...(i === -1 ? { startedAt: Date.now() } : steps[i]), ...step };
+        return { ...t, [id]: i === -1 ? [...steps, next] : steps.map((s, j) => (j === i ? next : s)) };
       });
     /** Add a block, or update the one with the same kind and id. `merge` can build on the old one (reasoning text grows). */
     const putBlock = (next: Block, merge?: (old: Block) => Block) =>
@@ -179,12 +225,32 @@ export function useChefChat(chatId: string | null) {
         },
       });
     };
+    /** After Stop: nothing is left spinning. */
+    const markStopped = () => {
+      setTraces((t) => ({
+        ...t,
+        [id]: (t[id] ?? []).map((s) =>
+          s.status === "running" ? { ...s, status: "done" as const, durationMs: s.startedAt ? Date.now() - s.startedAt : undefined, detail: "stopped by you" } : s,
+        ),
+      }));
+      setBlocks((all) => ({
+        ...all,
+        [id]: (all[id] ?? []).map((b) =>
+          b.kind === "tool" && (b.status === "running" || b.status === "queued")
+            ? { ...b, status: "stopped" as const }
+            : b.kind === "reasoning" && !b.done
+              ? { ...b, done: true, durationMs: b.durationMs ?? 0 }
+              : b,
+        ),
+      }));
+    };
 
     try {
       const res = await fetch(`/api/chef/${targetChatId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messageId: id, text }),
+        signal: ac.signal,
       });
       if (res.status === 401 || res.status === 429) {
         // not signed in / too many questions: the question is not taken, so it leaves the chat again
@@ -246,8 +312,11 @@ export function useChefChat(chatId: string | null) {
             );
           }
           if (event === "tool") {
-            const p = payload as { id: string; step: number; name: string; status: "running" | "done" | "error"; args: unknown; output?: string };
-            putBlock({ kind: "tool", id: p.id, step: p.step, name: p.name, args: p.args, status: p.status, output: p.output });
+            const p = payload as Omit<Extract<Block, { kind: "tool" }>, "kind">;
+            // the live timer starts the first time the tool runs and is kept across its retry
+            putBlock({ kind: "tool", ...p, startedAt: p.status === "running" ? Date.now() : undefined }, (old) =>
+              old.kind === "tool" ? { ...old, ...p, startedAt: old.startedAt ?? (p.status === "running" ? Date.now() : undefined) } : old,
+            );
           }
           if (event === "notice") {
             const p = payload as { level?: "warning" | "info"; title: string; description?: string };
@@ -304,89 +373,127 @@ export function useChefChat(chatId: string | null) {
         }
       }
     } catch {
-      fail("Connection lost. Please try again.");
+      if (ac.signal.aborted) markStopped();
+      else fail("Connection lost. Please try again.");
     } finally {
+      if (inflight.current === ac) inflight.current = null;
       setBusy(false);
     }
   }, []);
 
-  return { messages, traces, blocks, busy, send, answer, openProposal };
+  /**
+   * Rewind to just before this user message: the chef's history (LangGraph checkpoint) and the chat both go back,
+   * and the message text is returned so the input can be prefilled. Null when it could not rewind.
+   */
+  const rewind = useCallback(
+    async (userMsg: ChatMsg): Promise<string | null> => {
+      if (!chatId) return null;
+      const res = await fetch(`/api/chef/${chatId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rewind: { messageId: userMsg.id } }),
+      }).catch(() => null);
+      const body = (await res?.json().catch(() => null)) as { ok?: boolean; text?: string; error?: string } | null;
+      if (!res?.ok || !body?.ok) {
+        toast.error(body?.error ?? "Couldn't rewind. Please try again.");
+        return null;
+      }
+      const gone = messages.filter((m) => m.createdAt >= userMsg.createdAt).map((m) => m.id);
+      setHidden((h) => new Set([...h, ...gone]));
+      setLocal((l) => l.filter((m) => m.createdAt < userMsg.createdAt));
+      setTraces((t) => Object.fromEntries(Object.entries(t).filter(([k]) => !gone.includes(k))));
+      setBlocks((b) => Object.fromEntries(Object.entries(b).filter(([k]) => !gone.includes(k))));
+      return body.text || userMsg.text;
+    },
+    [chatId, messages],
+  );
+
+  return { messages, traces: allTraces, blocks: allBlocks, busy, send, stop, rewind, answer, openProposal };
 }
 
 function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return (
-    <button
-      type="button"
-      aria-label="Copy message"
-      onClick={() => {
-        navigator.clipboard?.writeText(text).then(() => {
-          setDone(true);
-          setTimeout(() => setDone(false), 1500);
-        });
-      }}
-      className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-    >
-      {done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-    </button>
+    <Tip label={done ? "Copied" : "Copy"}>
+      <button
+        type="button"
+        aria-label="Copy message"
+        onClick={() => {
+          navigator.clipboard?.writeText(text).then(() => {
+            setDone(true);
+            setTimeout(() => setDone(false), 1500);
+          });
+        }}
+        className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      >
+        {done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+      </button>
+    </Tip>
   );
 }
 
 const fmtSecs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
-/** Milliseconds since `start`, ticking while `active`. */
-function useElapsed(start: number, active: boolean) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const id = setInterval(() => setNow(Date.now()), 100);
-    return () => clearInterval(id);
-  }, [active]);
-  return Math.max(0, now - start);
+const fmtMs = (ms: number) => (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
+
+/** One step: a live timer from its own start while running; when done, its real time and a code block of what it returned. */
+
+/** Older saved traces may still carry model names: strip them before display. */
+const PRIVATE_KEYS = new Set(["model", "tier", "modelKind", "modelErrors"]);
+function publicDetail(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(publicDetail);
+  if (v && typeof v === "object")
+    return Object.fromEntries(Object.entries(v).filter(([k]) => !PRIVATE_KEYS.has(k)).map(([k, x]) => [k, publicDetail(x)]));
+  return v;
+}
+function publicLabel(label: string): string {
+  return label.replace(/^Instant reply\b.*/, "Reply").replace(/^(Agent)\s*·.*$/, "$1");
 }
 
-/** Live steps while the chef works (with a running clock), folded into "Processed in N steps" when done. */
-function StepTrace({
-  steps,
-  startedAt,
-  pending,
-}: {
-  steps: Step[];
-  startedAt: number;
-  /** Reply not started yet: keep the live view even when every step is done. */
-  pending: boolean;
-}) {
+function StepLine({ s, tick }: { s: Step; tick: number }) {
+  const running = s.status === "running";
+  const time = running ? (s.startedAt ? fmtMs(Math.max(0, tick - s.startedAt)) : null) : s.durationMs !== undefined ? fmtMs(s.durationMs) : null;
+  const line = (
+    <TraceLine status={running ? "running" : s.status === "error" ? "error" : undefined}>
+      <TraceIcon>{running ? <ThinkingMatrix /> : <Check />}</TraceIcon>
+      <TraceTitle>{running ? `${publicLabel(s.label)}…` : publicLabel(s.label)}</TraceTitle>
+      {time && <TraceDescription>{time}</TraceDescription>}
+    </TraceLine>
+  );
+  if (running || s.detail === undefined) return line;
+  return (
+    <TraceCollapsible>
+      <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
+      <TraceCollapsibleContent>
+        <CodeBlock size="sm" className="border-0 bg-muted/60 dark:bg-muted/40">
+          <CodeBlockHeader>
+            <CodeBlockTitle>{s.id === "check" ? "Guard result" : "Details"}</CodeBlockTitle>
+          </CodeBlockHeader>
+          <CodeBlockContent wrap className="max-h-44 overflow-y-auto">{typeof s.detail === "string" ? s.detail : JSON.stringify(publicDetail(s.detail), null, 2)}</CodeBlockContent>
+        </CodeBlock>
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
+  );
+}
+
+/** Live steps while the chef works (each with its own real timer), folded into "Processed in N steps" when done. */
+function StepTrace({ steps, pending, children }: { steps: Step[]; pending: boolean; children?: ReactNode }) {
   const stepRunning = steps.some((s) => s.status === "running");
   const running = stepRunning || pending;
-  const elapsed = useElapsed(startedAt, running);
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    const iv = setInterval(() => setTick(Date.now()), 100);
+    return () => clearInterval(iv);
+  }, [running]);
+  const total = steps.reduce((m, s) => m + (s.durationMs ?? 0), 0);
   if (running) {
     return (
       <Trace>
         {steps.map((s) => (
-          <TraceLine
-            key={s.id}
-            status={s.status === "running" ? "running" : undefined}
-          >
-            <TraceIcon>
-              {s.status === "running" ? <ThinkingMatrix /> : <Check />}
-            </TraceIcon>
-            <TraceTitle>
-              {s.status === "running" ? `${s.label}…` : s.label}
-            </TraceTitle>
-            {s.status === "running" && (
-              <TraceDescription>{fmtSecs(elapsed)}</TraceDescription>
-            )}
-          </TraceLine>
+          <StepLine key={s.id} s={s} tick={tick} />
         ))}
-        {!stepRunning && (
-          <TraceLine status="running">
-            <TraceIcon>
-              <ThinkingMatrix />
-            </TraceIcon>
-            <TraceTitle>Thinking…</TraceTitle>
-            <TraceDescription>{fmtSecs(elapsed)}</TraceDescription>
-          </TraceLine>
-        )}
+        {children}
       </Trace>
     );
   }
@@ -394,25 +501,22 @@ function StepTrace({
     <Trace>
       <TraceCollapsible>
         <TraceCollapsibleTrigger>
-          <TraceLine>
+          <TraceLine status={steps.some((s) => s.status === "error") ? "error" : undefined}>
             <TraceIcon>
               <Check />
             </TraceIcon>
             <TraceTitle>
               Processed in {steps.length} step{steps.length === 1 ? "" : "s"}
             </TraceTitle>
+            {total > 0 && <TraceDescription>{fmtMs(total)}</TraceDescription>}
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
           <Trace>
             {steps.map((s) => (
-              <TraceLine key={s.id}>
-                <TraceIcon>
-                  <Check />
-                </TraceIcon>
-                <TraceTitle>{s.label}</TraceTitle>
-              </TraceLine>
+              <StepLine key={s.id} s={s} tick={tick} />
             ))}
+            {children}
           </Trace>
         </TraceCollapsibleContent>
       </TraceCollapsible>
@@ -423,8 +527,8 @@ function StepTrace({
 const iconBtn =
   "inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 
-/** Under a finished reply: time taken, copy, like and dislike (the votes are a UI demo, not saved). */
-function ReplyFooter({ m }: { m: ChatMsg }) {
+/** Under a finished reply: time taken, copy, rewind, like and dislike (the votes are a UI demo, not saved). */
+function ReplyFooter({ m, onRewind }: { m: ChatMsg; onRewind?: () => void }) {
   const [vote, setVote] = useState<"up" | "down" | null>(null);
   return (
     <MessageFooter className="mt-1 gap-1">
@@ -432,28 +536,35 @@ function ReplyFooter({ m }: { m: ChatMsg }) {
         <span className="mr-1 tabular-nums">{fmtSecs(m.durationMs)}</span>
       )}
       <CopyButton text={m.text} />
-      <button
-        type="button"
-        aria-label="Like"
-        aria-pressed={vote === "up"}
-        onClick={() => setVote(vote === "up" ? null : "up")}
-        className={`${iconBtn} ${vote === "up" ? "text-foreground" : ""}`}
-      >
-        <ThumbsUp
-          className={`size-3.5 ${vote === "up" ? "fill-current" : ""}`}
-        />
-      </button>
-      <button
-        type="button"
-        aria-label="Dislike"
-        aria-pressed={vote === "down"}
-        onClick={() => setVote(vote === "down" ? null : "down")}
-        className={`${iconBtn} ${vote === "down" ? "text-foreground" : ""}`}
-      >
-        <ThumbsDown
-          className={`size-3.5 ${vote === "down" ? "fill-current" : ""}`}
-        />
-      </button>
+      {onRewind && (
+        <Tip label="Rewind to before this message">
+          <button type="button" aria-label="Rewind to before this message" onClick={onRewind} className={iconBtn}>
+            <RotateCcw className="size-3.5" />
+          </button>
+        </Tip>
+      )}
+      <Tip label="Good response">
+        <button
+          type="button"
+          aria-label="Like"
+          aria-pressed={vote === "up"}
+          onClick={() => setVote(vote === "up" ? null : "up")}
+          className={`${iconBtn} ${vote === "up" ? "text-foreground" : ""}`}
+        >
+          <ThumbsUp className={`size-3.5 ${vote === "up" ? "fill-current" : ""}`} />
+        </button>
+      </Tip>
+      <Tip label="Bad response">
+        <button
+          type="button"
+          aria-label="Dislike"
+          aria-pressed={vote === "down"}
+          onClick={() => setVote(vote === "down" ? null : "down")}
+          className={`${iconBtn} ${vote === "down" ? "text-foreground" : ""}`}
+        >
+          <ThumbsDown className={`size-3.5 ${vote === "down" ? "fill-current" : ""}`} />
+        </button>
+      </Tip>
     </MessageFooter>
   );
 }
@@ -466,6 +577,8 @@ export function ChefMessages({
   busy,
   onSelectAgent,
   onAnswer,
+  onRewind,
+  rewindDisabled,
 }: {
   chatId: string | null;
   /** Approve or deny on a run approval card. */
@@ -476,6 +589,10 @@ export function ChefMessages({
   busy: boolean;
   /** The user confirmed an agent in the picker: send this as their message. */
   onSelectAgent: (message: string) => void;
+  /** Rewind to just before the user message that led to this reply. */
+  onRewind?: (userMsg: ChatMsg) => void;
+  /** e.g. an approval card is open: rewinding is blocked until it is answered. */
+  rewindDisabled?: boolean;
 }) {
   const last = messages.at(-1);
   // checking / reasoning and nothing said back yet
@@ -484,6 +601,17 @@ export function ChefMessages({
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, traces, blocks, waiting]);
+
+  /** The user message each reply answers. */
+  const askedBy = useMemo(() => {
+    const map = new Map<string, ChatMsg>();
+    let lastUser: ChatMsg | undefined;
+    for (const m of messages) {
+      if (m.role === "user") lastUser = m;
+      else if (lastUser) map.set(m.id, lastUser);
+    }
+    return map;
+  }, [messages]);
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-1.5! px-1 pb-4 -mt-4!">
@@ -503,16 +631,15 @@ export function ChefMessages({
                 </MessageFooter>
               </MessageContent>
             </Message>
-            {traces[m.id] && (
-              <StepTrace
-                steps={traces[m.id]}
-                startedAt={m.createdAt}
-                pending={waiting && m.id === last?.id && !blocks[m.id]?.length}
-              />
-            )}
-            {blocks[m.id]?.length ? (
-              <ChefBlocks blocks={blocks[m.id]} onConfirm={onSelectAgent} />
+            {/* tools and thinking live under the "Processed in N steps" parent; pickers and tables stay below it */}
+            {traces[m.id] ? (
+              <StepTrace steps={traces[m.id]} pending={waiting && m.id === last?.id && !blocks[m.id]?.length}>
+                {blocks[m.id]?.length ? <ChefBlocks blocks={blocks[m.id]} onConfirm={onSelectAgent} part="process" /> : null}
+              </StepTrace>
+            ) : blocks[m.id]?.length ? (
+              <ChefBlocks blocks={blocks[m.id]} onConfirm={onSelectAgent} part="process" />
             ) : null}
+            {blocks[m.id]?.length ? <ChefBlocks blocks={blocks[m.id]} onConfirm={onSelectAgent} part="content" /> : null}
           </div>
         ) : m.kind === "proposal" ? (
           m.proposal && chatId ? (
@@ -531,7 +658,14 @@ export function ChefMessages({
               {m.kind === "run_done" && m.runId && <RunDoneActions runId={m.runId} />}
               {/* shown the moment the reply is final (it carries its time), not when the connection closes */}
               {m.kind !== "run_done" && !(busy && m.id === last?.id && m.durationMs === undefined) && (
-                <ReplyFooter m={m} />
+                <ReplyFooter
+                  m={m}
+                  onRewind={
+                    onRewind && !busy && !rewindDisabled && askedBy.get(m.id)
+                      ? () => onRewind(askedBy.get(m.id) as ChatMsg)
+                      : undefined
+                  }
+                />
               )}
             </MessageContent>
           </Message>

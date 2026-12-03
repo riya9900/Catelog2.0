@@ -8,7 +8,7 @@ export function LeaderboardBanner() {
   return (
     <Link
       href="/leaderboard"
-      className="group/lb relative flex h-full flex-col overflow-hidden rounded-lg border border-violet-200 bg-gradient-to-br from-white via-violet-50 to-violet-200 px-3 py-4 text-black shadow-2xs transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-violet-300/40 active:translate-y-0"
+      className="group/lb relative flex h-full flex-col overflow-hidden rounded-lg border border-violet-200 bg-gradient-to-br from-white via-white to-violet-100 px-3 py-4 text-black shadow-2xs transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-violet-300/40 active:translate-y-0"
     >
       {/* shimmer sweep on hover */}
       <span
@@ -16,40 +16,21 @@ export function LeaderboardBanner() {
         className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/3 -skew-x-12 bg-white/70 opacity-0 blur-sm transition-all duration-700 group-hover/lb:left-[120%] group-hover/lb:opacity-100"
       />
 
-      {/* clean vector decoration: rings, podium bars, sparkles */}
+      {/* single vector: an outlined trophy */}
       <svg
         aria-hidden="true"
-        viewBox="0 0 160 120"
-        className="pointer-events-none absolute -right-3 -bottom-3 h-28 w-36 text-violet-500/20 transition-transform duration-500 group-hover/lb:scale-110 group-hover/lb:-rotate-3"
+        viewBox="0 0 64 64"
+        className="pointer-events-none absolute -right-2 -bottom-3 size-24 text-violet-400/45 transition-transform duration-500 group-hover/lb:scale-110 group-hover/lb:-rotate-6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
       >
-        <circle
-          cx="120"
-          cy="40"
-          r="34"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-        />
-        <circle
-          cx="120"
-          cy="40"
-          r="22"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-        />
-        <rect x="70" y="84" width="22" height="36" rx="3" fill="currentColor" />
-        <rect x="96" y="66" width="22" height="54" rx="3" fill="currentColor" />
-        <rect
-          x="122"
-          y="92"
-          width="22"
-          height="28"
-          rx="3"
-          fill="currentColor"
-        />
-        <path d="M30 24l3 7 7 3-7 3-3 7-3-7-7-3 7-3z" fill="currentColor" />
-        <path d="M52 70l2 4 4 2-4 2-2 4-2-4-4-2 4-2z" fill="currentColor" />
+        <path d="M20 10h24v14a12 12 0 0 1-24 0V10Z" fill="currentColor" fillOpacity="0.18" />
+        <path d="M20 14h-6a6 6 0 0 0 6 10M44 14h6a6 6 0 0 1-6 10" />
+        <path d="M32 36v8M24 52h16M26 52l2-8h8l2 8" />
+        <path d="M32 16l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4-2.9-2.8 4-.6Z" fill="currentColor" fillOpacity="0.5" />
       </svg>
 
       <div className="relative z-10 flex flex-col">

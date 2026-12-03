@@ -23,10 +23,10 @@ export function WalletBadge() {
     >
       <Badge
         variant="outline"
-        className="rounded-sm! h-8 gap-1.5 px-2.5 border-neutral-200 dark:border-neutral-800 bg-linear-to-br from-white via-white to-yellow-100 dark:from-neutral-950 dark:via-neutral-800 dark:to-neutral-800 text-xs font-medium text-foreground shadow-2xs hover:bg-neutral-50 dark:hover:bg-neutral-900 transition-colors cursor-pointer"
+        className="rounded-sm! h-8 gap-1.5 px-2.5 border-neutral-200 dark:border-neutral-800 bg-linear-to-br from-white via-white to-violet-100 dark:from-neutral-950 dark:via-neutral-800 dark:to-neutral-800 text-xs font-medium text-foreground shadow-2xs hover:bg-neutral-50 dark:hover:bg-neutral-900 transition-colors cursor-pointer"
       >
         {held > 0 ? (
-          <Lock className="size-3.5 text-amber-600" aria-label="Credits on hold" />
+          <Lock className="size-3.5 text-violet-600" aria-label="Credits on hold" />
         ) : (
           <Wallet className="size-3.5 text-muted-foreground" />
         )}

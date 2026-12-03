@@ -5,7 +5,7 @@ import { useState, useRef, useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChefBottomInput } from "./chef-bottom-input";
 import { useRouter } from "next/navigation";
-import { ChefMessages, useChefChat } from "./chef-chat";
+import { ChefMessages, useChefChat, type ChatMsg } from "./chef-chat";
 import { ChefChatActions } from "./chef-chat-actions";
 // import {
 //   Tooltip,
@@ -141,6 +141,12 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
     chatId ?? null,
   );
   const chat = useChefChat(activeChatId);
+  const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null);
+  /** Rewind to just before a question: the chat and the chef's history go back, and its text returns to the input. */
+  const handleRewind = async (m: ChatMsg) => {
+    const text = await chat.rewind(m);
+    if (text !== null) setPrefill({ text, nonce: Date.now() });
+  };
   const router = useRouter();
   const { data: session, isPending: sessionPending } = authClient.useSession();
 
@@ -160,7 +166,9 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
     } catch {
       /* storage unavailable: the server still checks */
     }
-    if (guest || (!sessionPending && !session)) {
+    // dev testing mode (NEXT_PUBLIC_CHEF_TESTING_MODE=on): guests can talk to the chef; nothing is saved for them
+    const testingMode = process.env.NEXT_PUBLIC_CHEF_TESTING_MODE === "on";
+    if (!testingMode && (guest || (!sessionPending && !session))) {
       toast.error("You need to log in first.", {
         description: "Sign in to chat with the chef.",
         action: { label: "Log in", onClick: () => router.push("/auth") },
@@ -399,6 +407,8 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
               blocks={chat.blocks}
               busy={chat.busy}
               onSelectAgent={sendMessage}
+              onRewind={handleRewind}
+              rewindDisabled={!!chat.openProposal}
             />
           )}
         </motion.div>
@@ -406,6 +416,9 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
       {sent && (
         <ChefBottomInput
           onSubmit={sendMessage}
+          busy={chat.busy}
+          onStop={chat.stop}
+          prefill={prefill}
           lockedReason={
             chat.openProposal
               ? "Confirm or deny the agent run above to continue"

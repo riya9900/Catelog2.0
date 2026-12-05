@@ -15,6 +15,11 @@ import {
   Settings2,
   Cpu,
   BookOpen,
+  Server,
+  FlaskConical,
+  Rocket,
+  FileSignature,
+  type LucideIcon,
 } from "lucide-react";
 import {
   Dialog,
@@ -38,6 +43,12 @@ import { SectionHeading } from "./section-heading";
 import { modelIcon } from "@/lib/agent-display";
 
 const FLOW = ["Check", "Dry Run", "Publish", "Sign contract"];
+const FLOW_META: { icon: LucideIcon; blurb: string }[] = [
+  { icon: Server, blurb: "Point us at your running agent. We check it is reachable and read its schema." },
+  { icon: FlaskConical, blurb: "Run your agent once with sample input to confirm it works and measure its cost." },
+  { icon: Rocket, blurb: "Describe the agent, pick tags and set your pricing." },
+  { icon: FileSignature, blurb: "Read and accept the publishing agreement to go live." },
+];
 
 const DRAFT_KEY = "catelog:register-agent-draft:v1";
 
@@ -462,35 +473,75 @@ export function RegisterAgentDialog({
         onOpenChange(o);
       }}
     >
-      <DialogContent className="min-w-3xl max-w-3xl h-[78vh] flex flex-col p-0 gap-0 overflow-hidden">
-        {/* Fixed Top: Stepper */}
-        <div className="p-6 pb-4 border-b border-border shrink-0 mt-2">
-          <div className="grid grid-cols-4 gap-2 pr-8">
-            {FLOW.map((label, i) => (
-              <div key={label} className="space-y-1.5">
-                <div
-                  className={`h-1 rounded-full ${
-                    i === currentStep
-                      ? "bg-foreground"
-                      : i < currentStep
-                        ? "bg-foreground/50"
-                        : "bg-border"
-                  }`}
-                />
-                <p
-                  className={`text-[11px] ${
-                    i === currentStep
-                      ? "text-foreground font-medium"
-                      : "text-muted-foreground"
+      <DialogContent className="flex h-[min(720px,90vh)] w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
+        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[280px_1fr]">
+        {/* Left rail: steps, description and progress */}
+        <aside className="hidden min-h-0 flex-col border-r border-border bg-muted/40 p-6 md:flex">
+          <div>
+            <h2 className="text-lg font-semibold tracking-tight text-foreground">Register agent</h2>
+            <p className="mt-1 text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">
+              Connect your SDK agent to Catelog.
+            </p>
+          </div>
+
+          <ol className="mt-6 space-y-1">
+            {FLOW.map((label, i) => {
+              const active = i === currentStep;
+              const done = i < currentStep;
+              const Icon = FLOW_META[i].icon;
+              return (
+                <li
+                  key={label}
+                  aria-current={active ? "step" : undefined}
+                  className={`relative flex items-center gap-3 rounded-xl border px-3 py-2.5 text-sm transition-colors ${
+                    active
+                      ? "border-border bg-card font-medium text-foreground shadow-2xs"
+                      : "border-transparent text-zinc-700 dark:text-zinc-300"
                   }`}
                 >
-                  {label}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
+                  {active && <span className="absolute -left-[25px] top-2.5 h-6 w-1 rounded-r-full bg-violet-500" />}
+                  <Icon className="size-4 shrink-0" />
+                  <span className="flex-1">{label}</span>
+                  {done && (
+                    <span className="flex size-5 items-center justify-center rounded-full bg-violet-500 text-white">
+                      <Check className="size-3" strokeWidth={3} />
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
 
+          <div className="mt-6 min-h-0 flex-1 space-y-3">
+            <h3 className="text-sm font-semibold text-foreground">{FLOW[currentStep]}</h3>
+            <p className="text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">{FLOW_META[currentStep].blurb}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setAiPromptOpen(true)}
+              className="h-7 cursor-pointer gap-1.5 text-xs"
+            >
+              <BookOpen className="size-3.5" />
+              Get Help
+            </Button>
+          </div>
+
+          <div className="mt-4 space-y-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
+              Step {currentStep + 1} of {FLOW.length}
+            </p>
+            <div className="h-1.5 overflow-hidden rounded-full bg-border">
+              <div
+                className="h-full rounded-full bg-violet-500 transition-all duration-500"
+                style={{ width: `${((currentStep + 1) / FLOW.length) * 100}%` }}
+              />
+            </div>
+          </div>
+        </aside>
+
+        {/* Right: content + footer */}
+        <div className="flex min-h-0 flex-col">
         {/* Scrollable Middle: Content */}
         <div className="flex-1 overflow-y-auto p-6">
           {(DEV_MODE || (result && m)) && (
@@ -800,6 +851,8 @@ export function RegisterAgentDialog({
           >
             {currentStep === FLOW.length - 1 ? "Complete" : "Next"}
           </Button>
+        </div>
+        </div>
         </div>
       </DialogContent>
 

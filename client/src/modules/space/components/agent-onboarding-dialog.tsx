@@ -14,8 +14,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { RegisterAgentDialog } from "./register-agent-dialog";
 import { NoCodeRegisterFlow } from "./no-code/no-code-register-flow";
+import { RegisterOpenSourceDialog } from "./open-source/register-open-source-dialog";
 
-type Path = "sdk" | "nocode";
+type Path = "sdk" | "nocode" | "opensource";
 
 interface Logo {
   name: string;
@@ -155,6 +156,7 @@ export function AgentOnboardingDialog({
   const [path, setPath] = useState<Path | null>(null);
   const [view, setView] = useState<"choose" | "nocode">("choose");
   const [sdkOpen, setSdkOpen] = useState(false);
+  const [ossOpen, setOssOpen] = useState(false);
 
   // Every fresh open starts at the welcome screen (each flow keeps its own draft).
   useEffect(() => {
@@ -167,6 +169,9 @@ export function AgentOnboardingDialog({
       setSdkOpen(true);
     } else if (path === "nocode") {
       setView("nocode");
+    } else if (path === "opensource") {
+      onOpenChange(false);
+      setOssOpen(true);
     }
   };
 
@@ -222,12 +227,30 @@ export function AgentOnboardingDialog({
                         logos={NOCODE_LOGOS}
                         // footnote="n8n available now · Dify, Langflow and Flowise coming soon"
                       />
-                      {/* UI only for now: not selectable, no follow-up step. */}
-                      <div className="flex items-center gap-5 rounded-xl border border-border bg-card px-5 py-4 shadow-2xs sm:col-span-2">
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={path === "opensource"}
+                        onClick={() => setPath("opensource")}
+                        className={`relative flex cursor-pointer items-center gap-5 rounded-xl border bg-card px-5 py-4 text-left transition-all sm:col-span-2 ${
+                          path === "opensource"
+                            ? "border-foreground shadow-md ring-4 ring-foreground/5"
+                            : "border-border shadow-2xs hover:-translate-y-0.5 hover:border-foreground/30 hover:shadow-sm"
+                        }`}
+                      >
+                        <span
+                          className={`absolute right-4 top-4 flex size-5 items-center justify-center rounded-full border transition-colors ${
+                            path === "opensource"
+                              ? "border-foreground bg-foreground text-background"
+                              : "border-border bg-background"
+                          }`}
+                        >
+                          {path === "opensource" && <Check className="size-3" />}
+                        </span>
                         <span className="flex size-14 shrink-0 items-center justify-center text-foreground">
                           <OpenSourceIso strokeWidth={1.1} className="size-14" />
                         </span>
-                        <div className="min-w-0 space-y-1.5">
+                        <div className="min-w-0 space-y-1.5 pr-6">
                           <div className="flex flex-wrap items-center gap-2">
                             <h3 className="text-base font-semibold text-foreground">
                               Open-source self-hosted agents
@@ -243,7 +266,7 @@ export function AgentOnboardingDialog({
                             infrastructure.
                           </p>
                         </div>
-                      </div>
+                      </button>
                     </div>
                   </div>
 
@@ -291,6 +314,7 @@ export function AgentOnboardingDialog({
       </Dialog>
 
       <RegisterAgentDialog open={sdkOpen} onOpenChange={setSdkOpen} />
+      <RegisterOpenSourceDialog open={ossOpen} onOpenChange={setOssOpen} />
     </>
   );
 }

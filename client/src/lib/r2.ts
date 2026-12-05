@@ -41,3 +41,26 @@ export async function uploadToR2(
   if (!res.ok) throw new Error(`R2 upload failed (${res.status}).`);
   return `${c.publicUrl}/${key}`;
 }
+
+/** A short-lived signed PUT URL so the browser can upload a large file straight to R2 (it never passes through our server). */
+export async function presignR2Put(
+  key: string,
+  contentType: string,
+  expiresSeconds = 600,
+): Promise<{ uploadUrl: string; publicUrl: string }> {
+  const c = config();
+  const client = new AwsClient({
+    accessKeyId: c.accessKeyId,
+    secretAccessKey: c.secretAccessKey,
+    service: "s3",
+    region: "auto",
+  });
+  const url = new URL(`https://${c.accountId}.r2.cloudflarestorage.com/${c.bucket}/${key}`);
+  url.searchParams.set("X-Amz-Expires", String(expiresSeconds));
+  const signed = await client.sign(url.toString(), {
+    method: "PUT",
+    headers: { "content-type": contentType },
+    aws: { signQuery: true },
+  });
+  return { uploadUrl: signed.url, publicUrl: `${c.publicUrl}/${key}` };
+}

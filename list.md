@@ -35,11 +35,7 @@ New: Amazon Bedrock Models inside LangGraph.
 - [ ] **10. Skills marketplace** — for [Agent Skills](https://agentskills.io/skill-creation/best-practices). Category-wise listings with GitHub link + details; show GitHub stars, forks, file structure; install directly via Catelog or from GitHub (like the skills in our `.agents/`).
 - [ ] **11. MCP tool: discover skills** — `discover_skills` MCP tool to search the platform's skills.
 
-## Open questions
-- Dispute resolution: who arbitrates (admin, auto-rules, creator response window)?
-- Pipelines: what happens to escrow if a middle step fails (refund remaining steps?)
-- Gmail approval: signed one-time links vs. reply-to-approve; expiry window.
-- Skills: submit by GitHub URL only, or also upload? Verify/scan skills before listing?
+
 =================================================================
 
 ## Improvements:

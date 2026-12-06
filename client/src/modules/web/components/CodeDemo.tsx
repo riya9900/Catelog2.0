@@ -1,5 +1,6 @@
 "use client";
 
+import { HeadingEnd } from "./HeadingMascot";
 import React, { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, Check, Copy } from "lucide-react";
@@ -107,7 +108,8 @@ export default function CodeDemo() {
           transition={{ duration: 0.6, ease: "easeOut" }}
         >
           <h2 className="font-display text-4xl leading-[1.05] tracking-tight text-foreground md:text-5xl">
-            Turn any agent into a marketplace service in 20 lines
+            Turn any agent into a marketplace service in 20{" "}
+            <HeadingEnd shape="drop" face="spark" tilt={6}>lines</HeadingEnd>
           </h2>
           <p className="mt-4 text-base leading-relaxed text-muted-foreground md:text-lg">
             Write one <code className="rounded bg-neutral-100 px-1.5 py-0.5 text-[0.9em] text-foreground">execute()</code>{" "}

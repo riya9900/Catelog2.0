@@ -1,5 +1,6 @@
 "use client";
 
+import { HeadingEnd } from "./HeadingMascot";
 import type React from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -83,7 +84,15 @@ function Box({
   );
 }
 
-function Shadow({ k, at: [x0, y0], size: [w, d] }: { k: Iso; at: V3; size: V3 }) {
+function Shadow({
+  k,
+  at: [x0, y0],
+  size: [w, d],
+}: {
+  k: Iso;
+  at: V3;
+  size: V3;
+}) {
   const o = 0.45;
   return (
     <polygon
@@ -105,24 +114,60 @@ function TopImg({ k, c, s, href }: { k: Iso; c: V3; s: number; href: string }) {
     <g
       transform={`matrix(${COS * k.S} ${0.5 * k.S} ${-COS * k.S} ${0.5 * k.S} ${k.x(c)} ${k.y(c)})`}
     >
-      <image href={href} x={-s / 2} y={-s / 2} width={s} height={s} style={href === "/openai.svg" ? { filter: "invert(1)" } : undefined} />
+      <image
+        href={href}
+        x={-s / 2}
+        y={-s / 2}
+        width={s}
+        height={s}
+        style={href === "/openai.svg" ? { filter: "invert(1)" } : undefined}
+      />
     </g>
   );
 }
 
 /** A flat logo tile resting on the ground (or on z). */
-function Tile({ k, cx, cy, z = 0, href, s = 1.5 }: { k: Iso; cx: number; cy: number; z?: number; href: string; s?: number }) {
+function Tile({
+  k,
+  cx,
+  cy,
+  z = 0,
+  href,
+  s = 1.5,
+}: {
+  k: Iso;
+  cx: number;
+  cy: number;
+  z?: number;
+  href: string;
+  s?: number;
+}) {
   const h = 0.32;
   return (
     <g>
       <Shadow k={k} at={[cx - s / 2, cy - s / 2, 0]} size={[s, s, 0]} />
-      <Box k={k} at={[cx - s / 2, cy - s / 2, z]} size={[s, s, h]} c={{ top: "#fbfaff", left: VIO.left, right: VIO.right }} />
+      <Box
+        k={k}
+        at={[cx - s / 2, cy - s / 2, z]}
+        size={[s, s, h]}
+        c={{ top: "#fbfaff", left: VIO.left, right: VIO.right }}
+      />
       <TopImg k={k} c={[cx, cy, z + h]} s={s * 0.55} href={href} />
     </g>
   );
 }
 
-function Coin({ k, c: [cx, cy, z], r, t = 0.16 }: { k: Iso; c: V3; r: number; t?: number }) {
+function Coin({
+  k,
+  c: [cx, cy, z],
+  r,
+  t = 0.16,
+}: {
+  k: Iso;
+  c: V3;
+  r: number;
+  t?: number;
+}) {
   const rx = r * k.S * 1.2247;
   const ry = r * k.S * 0.7071;
   const X = k.x([cx, cy, z]);
@@ -135,36 +180,86 @@ function Coin({ k, c: [cx, cy, z], r, t = 0.16 }: { k: Iso; c: V3; r: number; t?
         fill="#d97706"
       />
       <ellipse cx={X} cy={yt} rx={rx} ry={ry} fill="#fbbf24" />
-      <ellipse cx={X} cy={yt} rx={rx * 0.62} ry={ry * 0.62} fill="none" stroke="#b45309" strokeOpacity="0.5" />
+      <ellipse
+        cx={X}
+        cy={yt}
+        rx={rx * 0.62}
+        ry={ry * 0.62}
+        fill="none"
+        stroke="#b45309"
+        strokeOpacity="0.5"
+      />
     </g>
   );
 }
 
 /** Shared stage: fading isometric grid + blueprint crosses. */
-function Stage({ id, children, label }: { id: string; children: React.ReactNode; label: string }) {
+function Stage({
+  id,
+  children,
+  label,
+}: {
+  id: string;
+  children: React.ReactNode;
+  label: string;
+}) {
   return (
-    <svg viewBox="0 0 520 380" className="h-auto w-full max-w-[34rem]" role="img" aria-label={label}>
+    <svg
+      viewBox="0 0 520 380"
+      className="h-auto w-full max-w-[34rem]"
+      role="img"
+      aria-label={label}
+    >
       <defs>
-        <pattern id={`${id}-g`} width="58.9" height="34" patternUnits="userSpaceOnUse">
-          <path d="M0 17 L29.45 0 L58.9 17 L29.45 34 Z" fill="none" stroke="#8b7cf6" strokeOpacity="0.13" />
+        <pattern
+          id={`${id}-g`}
+          width="58.9"
+          height="34"
+          patternUnits="userSpaceOnUse"
+        >
+          <path
+            d="M0 17 L29.45 0 L58.9 17 L29.45 34 Z"
+            fill="none"
+            stroke="#8b7cf6"
+            strokeOpacity="0.13"
+          />
         </pattern>
         <radialGradient id={`${id}-f`} cx="50%" cy="56%" r="52%">
           <stop offset="45%" stopColor="#fff" />
           <stop offset="100%" stopColor="#000" />
         </radialGradient>
-        <mask id={`${id}-m`} maskUnits="userSpaceOnUse" x="0" y="0" width="520" height="380">
+        <mask
+          id={`${id}-m`}
+          maskUnits="userSpaceOnUse"
+          x="0"
+          y="0"
+          width="520"
+          height="380"
+        >
           <rect width="520" height="380" fill={`url(#${id}-f)`} />
         </mask>
       </defs>
-      <rect width="520" height="380" fill={`url(#${id}-g)`} mask={`url(#${id}-m)`} />
+      <rect
+        width="520"
+        height="380"
+        fill={`url(#${id}-g)`}
+        mask={`url(#${id}-m)`}
+      />
       {[
         [38, 40],
         [480, 60],
         [470, 330],
         [56, 318],
       ].map(([x, y]) => (
-        <g key={`${x}-${y}`} stroke="#a3a3a3" strokeWidth="1" strokeLinecap="round">
-          <path d={`M ${x - 4} ${y - 4} L ${x + 4} ${y + 4} M ${x + 4} ${y - 4} L ${x - 4} ${y + 4}`} />
+        <g
+          key={`${x}-${y}`}
+          stroke="#a3a3a3"
+          strokeWidth="1"
+          strokeLinecap="round"
+        >
+          <path
+            d={`M ${x - 4} ${y - 4} L ${x + 4} ${y + 4} M ${x + 4} ${y - 4} L ${x - 4} ${y + 4}`}
+          />
         </g>
       ))}
       {children}
@@ -175,10 +270,28 @@ function Stage({ id, children, label }: { id: string; children: React.ReactNode;
 function Flow({ d, i = 0 }: { d: string; i?: number }) {
   return (
     <g>
-      <path d={d} fill="none" stroke="#8b7cf6" strokeOpacity="0.4" strokeWidth="1.2" />
-      <path d={d} fill="none" stroke="#6d5ef0" strokeWidth="1.3" className="ofr-dash" style={{ animationDelay: `${i * 0.2}s` }} />
+      <path
+        d={d}
+        fill="none"
+        stroke="#8b7cf6"
+        strokeOpacity="0.4"
+        strokeWidth="1.2"
+      />
+      <path
+        d={d}
+        fill="none"
+        stroke="#6d5ef0"
+        strokeWidth="1.3"
+        className="ofr-dash"
+        style={{ animationDelay: `${i * 0.2}s` }}
+      />
       <circle r="3.4" fill="#6d5ef0" stroke="#fff" strokeWidth="1.4">
-        <animateMotion dur="3s" begin={`${i * 0.6}s`} repeatCount="indefinite" path={d} />
+        <animateMotion
+          dur="3s"
+          begin={`${i * 0.6}s`}
+          repeatCount="indefinite"
+          path={d}
+        />
       </circle>
     </g>
   );
@@ -215,7 +328,12 @@ function SdkVisual() {
       <Box k={k} at={[-1.4, -1.4, 0.4]} size={[2.8, 2.8, 2.7]} c={VIO} glass />
       <g className="ofr-bob">
         <Box k={k} at={[-1.0, -1.0, 3.6]} size={[2, 2, 0.22]} c={SOFT} />
-        <Box k={k} at={[-0.7, -0.7, 4.05]} size={[1.4, 1.4, 0.22]} c={{ top: "#ede9fe", left: VIO.left, right: VIO.right }} />
+        <Box
+          k={k}
+          at={[-0.7, -0.7, 4.05]}
+          size={[1.4, 1.4, 0.22]}
+          c={{ top: "#ede9fe", left: VIO.left, right: VIO.right }}
+        />
       </g>
       <Tile k={k} cx={front.x} cy={front.y} z={0.4} href={front.s} s={1.3} />
     </Stage>
@@ -245,11 +363,26 @@ function NoCodeVisual() {
       {nodes.map((n, i) => (
         <g key={n.s}>
           <Shadow k={k} at={[n.x, y0, 0]} size={[w, w, 0]} />
-          <Box k={k} at={[n.x, y0, 0.16]} size={[w, w, 0.9]} c={i === 1 ? DEEP : VIO} />
-          <Box k={k} at={[n.x + 0.25, y0 + 0.25, 1.06]} size={[w - 0.5, w - 0.5, 0.14]} c={{ top: "#fbfaff", left: VIO.left, right: VIO.right }} />
+          <Box
+            k={k}
+            at={[n.x, y0, 0.16]}
+            size={[w, w, 0.9]}
+            c={i === 1 ? DEEP : VIO}
+          />
+          <Box
+            k={k}
+            at={[n.x + 0.25, y0 + 0.25, 1.06]}
+            size={[w - 0.5, w - 0.5, 0.14]}
+            c={{ top: "#fbfaff", left: VIO.left, right: VIO.right }}
+          />
           <TopImg k={k} c={[n.x + w / 2, y0 + w / 2, 1.2]} s={0.8} href={n.s} />
           {i < nodes.length - 1 && (
-            <Box k={k} at={[n.x + w, y0 + w / 2 - 0.2, 0.45]} size={[2.8 - w, 0.4, 0.3]} c={AMBER} />
+            <Box
+              k={k}
+              at={[n.x + w, y0 + w / 2 - 0.2, 0.45]}
+              size={[2.8 - w, 0.4, 0.3]}
+              c={AMBER}
+            />
           )}
         </g>
       ))}
@@ -314,13 +447,23 @@ function OssVisual() {
       <Shadow k={k} at={[at, at, 0]} size={[s, s, 0]} />
       {[0, 0.95, 1.9].map((z) => (
         <g key={z}>
-          <Box k={k} at={[at, at, z]} size={[s, s, 0.7]} c={z === 0.95 ? DEEP : VIO} />
+          <Box
+            k={k}
+            at={[at, at, z]}
+            size={[s, s, 0.7]}
+            c={z === 0.95 ? DEEP : VIO}
+          />
           {leds(z + 0.35)}
           {vents(z)}
         </g>
       ))}
       <g className="ofr-bob">
-        <Box k={k} at={[at - 0.15, at - 0.15, 3.3]} size={[s + 0.3, s + 0.3, 0.26]} c={SOFT} />
+        <Box
+          k={k}
+          at={[at - 0.15, at - 0.15, 3.3]}
+          size={[s + 0.3, s + 0.3, 0.26]}
+          c={SOFT}
+        />
       </g>
       {pkgs.map((p) => (
         <g key={p.join()}>
@@ -350,7 +493,8 @@ function SkillsVisual() {
   for (let i = 0; i < n; i++)
     for (let j = 0; j < n; j++) {
       const h = 0.35 + ((i * 7 + j * 13 + i * j) % 9) * 0.28;
-      const hot = (i === 2 && j === 3) || (i === 4 && j === 1) || (i === 1 && j === 1);
+      const hot =
+        (i === 2 && j === 3) || (i === 4 && j === 1) || (i === 1 && j === 1);
       cells.push({ i, j, h: i === 3 && j === 3 ? 3.4 : h, hot });
     }
   cells.sort((a, b) => a.i + a.j - (b.i + b.j));
@@ -366,7 +510,12 @@ function SkillsVisual() {
   const Ny: V3 = [cx, cy - r, cz];
   return (
     <Stage id="ofr4" label="Thousands of agent skills">
-      <Box k={k} at={[o - 0.4, o - 0.4, 0]} size={[n + 0.6, n + 0.6, 0.18]} c={SOFT} />
+      <Box
+        k={k}
+        at={[o - 0.4, o - 0.4, 0]}
+        size={[n + 0.6, n + 0.6, 0.18]}
+        c={SOFT}
+      />
       {cells.map(({ i, j, h, hot }) => {
         const tall = i === 3 && j === 3;
         return (
@@ -379,7 +528,12 @@ function SkillsVisual() {
           />
         );
       })}
-      <g className="ofr-bob" stroke={INK} strokeWidth="1" strokeLinejoin="round">
+      <g
+        className="ofr-bob"
+        stroke={INK}
+        strokeWidth="1"
+        strokeLinejoin="round"
+      >
         <polygon points={k.poly([B, Ex, Sy])} fill="#d97706" />
         <polygon points={k.poly([T, Ex, Ny])} fill="#fbbf24" />
         <polygon points={k.poly([T, Wx, Sy])} fill="#fcd34d" />
@@ -452,7 +606,13 @@ function PlugVisual() {
       ))}
       <g className="ofr-plug">
         {[-0.3, 0.3].map((x) => (
-          <Box key={x} k={k} at={[x - 0.08, -0.08, 2.15]} size={[0.16, 0.16, 0.6]} c={AMBER} />
+          <Box
+            key={x}
+            k={k}
+            at={[x - 0.08, -0.08, 2.15]}
+            size={[0.16, 0.16, 0.6]}
+            c={AMBER}
+          />
         ))}
         <Box k={k} at={[-0.7, -0.7, 2.75]} size={[1.4, 1.4, 1.2]} c={DEEP} />
         <Box k={k} at={[-0.3, -0.3, 3.95]} size={[0.6, 0.6, 0.2]} c={SOFT} />
@@ -506,7 +666,11 @@ const ROWS: Row[] = [
       { src: "/llamaindex.svg", name: "LlamaIndex" },
     ],
     actions: [
-      { label: "Explore SDK agents", href: "/space/marketplace", primary: true },
+      {
+        label: "Explore SDK agents",
+        href: "/space/marketplace",
+        primary: true,
+      },
       { label: "Publish an agent", href: "/space/creator" },
     ],
     visual: <SdkVisual />,
@@ -525,7 +689,11 @@ const ROWS: Row[] = [
       { src: "/flowise-seeklogo.svg", name: "Flowise" },
     ],
     actions: [
-      { label: "Explore automations", href: "/space/marketplace", primary: true },
+      {
+        label: "Explore automations",
+        href: "/space/marketplace",
+        primary: true,
+      },
       { label: "Publish a workflow", href: "/space/creator" },
     ],
     visual: <NoCodeVisual />,
@@ -536,7 +704,13 @@ const ROWS: Row[] = [
     title: "Discover open-source agents. Run them your way.",
     text: "Explore hundreds of free, community-built agents for different use cases. Browse their capabilities, visit their GitHub repositories, and follow setup instructions to run them on your own machine or infrastructure.",
     logos: [],
-    actions: [{ label: "Explore open-source agents", href: "/space/marketplace", primary: true }],
+    actions: [
+      {
+        label: "Explore open-source agents",
+        href: "/space/marketplace",
+        primary: true,
+      },
+    ],
     visual: <OssVisual />,
   },
   {
@@ -545,7 +719,13 @@ const ROWS: Row[] = [
     title: "Give your agents the skills to do more.",
     text: "Discover thousands of trending skills across categories and use cases. Browse popular capabilities, find new ways to extend your agents, and choose the skills that fit your workflow.",
     logos: [],
-    actions: [{ label: "Explore agent skills", href: "/space/marketplace", primary: true }],
+    actions: [
+      {
+        label: "Explore agent skills",
+        href: "/space/marketplace",
+        primary: true,
+      },
+    ],
     visual: <SkillsVisual />,
   },
   {
@@ -560,7 +740,9 @@ const ROWS: Row[] = [
       { src: "/hermesagent.svg", name: "Hermes" },
       { src: "/cursor.svg", name: "Cursor" },
     ],
-    actions: [{ label: "See MCP connection", href: "/space/connect", primary: true }],
+    actions: [
+      { label: "See MCP connection", href: "/space/connect", primary: true },
+    ],
     visual: <PlugVisual />,
   },
 ];
@@ -569,7 +751,12 @@ const ROWS: Row[] = [
    Section
    ============================================================ */
 function Corner({ className }: { className: string }) {
-  return <span aria-hidden className={`absolute size-2 border border-neutral-300 bg-white ${className}`} />;
+  return (
+    <span
+      aria-hidden
+      className={`absolute size-2 border border-neutral-300 bg-white ${className}`}
+    />
+  );
 }
 
 export default function OfferSection() {
@@ -593,15 +780,16 @@ export default function OfferSection() {
           transition={{ duration: 0.6, ease: "easeOut" }}
           className="max-w-3xl"
         >
-          <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-indigo-500">
-            One ecosystem · Five ways to put agents to work
-          </p>
           <h2 className="mt-3 font-display text-4xl leading-[1.05] tracking-tight text-foreground md:text-5xl">
-            See What Catelog Has to Offer
+            See What Catelog Has to{" "}
+            <HeadingEnd shape="cloud" face="happy" tilt={-5}>
+              Offer
+            </HeadingEnd>
           </h2>
           <p className="mt-4 text-base text-muted-foreground md:text-lg">
-            Whether you build agents with code, ship no-code automations, explore open-source projects, discover new
-            skills, or work through AI assistants, Catelog brings it all together.
+            Whether you build agents with code, ship no-code automations,
+            explore open-source projects, discover new skills, or work through
+            AI assistants, Catelog brings it all together.
           </p>
         </motion.div>
 
@@ -656,7 +844,9 @@ export default function OfferSection() {
                             draggable={false}
                           />
                         ))}
-                        <span className="text-sm font-medium text-neutral-500">+ more</span>
+                        <span className="text-sm font-medium text-neutral-500">
+                          + more
+                        </span>
                       </div>
                     )}
 

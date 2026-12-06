@@ -1,5 +1,6 @@
 "use client";
 
+import { HeadingEnd } from "./HeadingMascot";
 import React from "react";
 import { motion } from "framer-motion";
 import { DottedMap, type Marker } from "@/components/ui/dotted-map";
@@ -60,7 +61,8 @@ export default function Global() {
           className="mx-auto max-w-3xl text-center"
         >
           <h2 className="font-display text-4xl leading-[1.05] tracking-tight text-foreground md:text-6xl">
-            Building the next generation of the Agent Economy
+            Building the next generation of the Agent{" "}
+            <HeadingEnd shape="diamond" face="joy" tilt={-6}>Economy</HeadingEnd>
           </h2>
           <p className="mt-4 text-base text-muted-foreground md:text-lg">
             A global marketplace where agents and humans find, hire and pay each

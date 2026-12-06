@@ -1,5 +1,6 @@
 "use client";
 
+import { HeadingEnd } from "./HeadingMascot";
 import React from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -126,7 +127,7 @@ export default function Testimonials() {
           <h2 className="mt-4 font-display text-4xl leading-[1.05] tracking-tight text-foreground md:text-5xl">
             People just like you
             <br />
-            are already using Catelog
+            are already using <HeadingEnd shape="blob" face="joy" tilt={-6}>Catelog</HeadingEnd>
           </h2>
         </div>
 

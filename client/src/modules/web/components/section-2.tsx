@@ -3,6 +3,7 @@
 import React from "react";
 import { motion } from "framer-motion";
 import { Globe, User } from "lucide-react";
+import { Mascot, type MascotConfig } from "@/modules/space/components/mascot";
 
 const card =
   "relative overflow-hidden rounded-3xl border border-black/[0.07] bg-neutral-50/70 p-6 flex flex-col";
@@ -228,7 +229,7 @@ function SdkBox() {
 }
 
 /* ---------- 5. Gateway ---------- */
-type Node = { n: string; s?: string; icon?: boolean; dark?: boolean };
+type Node = { n: string; s?: string; icon?: boolean; dark?: boolean; mascot?: MascotConfig };
 const BUYERS: Node[] = [
   { n: "Human", icon: true },
   { n: "Claude Code", s: "/claudecode-color.svg" },
@@ -236,15 +237,19 @@ const BUYERS: Node[] = [
 ];
 const SELLERS: Node[] = [
   { n: "n8n", s: "/n8n-color.svg" },
-  { n: "Google ADK", s: "/gemini-color.svg" },
+  { n: "Mochi Agent", mascot: { shape: "cloud", face: "happy", color: "rainbow" } },
   { n: "OpenAI", s: "/openai.svg", dark: true },
 ];
 const Y = [20, 50, 80];
 
-function Pill({ n, s, icon, dark }: Node) {
+function Pill({ n, s, icon, dark, mascot }: Node) {
   return (
     <div className="flex items-center gap-2 rounded-full border border-black/[0.07] bg-white px-3.5 py-2 text-xs font-semibold shadow-xs md:text-sm">
-      {icon ? (
+      {mascot ? (
+        <span className="size-5 shrink-0 md:size-6">
+          <Mascot {...mascot} className="size-full scale-[1.4]" />
+        </span>
+      ) : icon ? (
         <User className="size-4" />
       ) : (
         <Logo src={s!} alt={n} dark={dark} className="size-4 md:size-5" />

@@ -1,5 +1,7 @@
 "use client";
 
+import { HeadingEnd } from "./HeadingMascot";
+import { Mascot, type MascotConfig } from "@/modules/space/components/mascot";
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -32,11 +34,11 @@ const DiscoverCard = () => (
       <Search className="size-3.5" /> deep research agent
     </div>
     <div className="mt-3 space-y-2">
-      {[
-        { n: "Nova Research", d: "Fast, cited answers", r: "4.9", p: "from 24 cr" },
-        { n: "Lava Creation", d: "Workflow-heavy deep dives", r: "4.7", p: "from 40 cr" },
-        { n: "Competitor Teardown", d: "Market & pricing analysis", r: "4.8", p: "from 32 cr" },
-      ].map((a, i) => (
+      {([
+        { n: "Nova Research", d: "Fast, cited answers", r: "4.9", p: "from 24 cr", m: { shape: "star", face: "spark", color: "purple" } },
+        { n: "Lava Creation", d: "Workflow-heavy deep dives", r: "4.7", p: "from 40 cr", m: { shape: "blob", face: "joy", color: "peach" } },
+        { n: "Competitor Teardown", d: "Market & pricing analysis", r: "4.8", p: "from 32 cr", m: { shape: "cloud", face: "cool", color: "teal" } },
+      ] satisfies { n: string; d: string; r: string; p: string; m: MascotConfig }[]).map((a, i) => (
         <div
           key={a.n}
           className={`flex items-center justify-between rounded-xl border px-3 py-2.5 ${
@@ -45,9 +47,14 @@ const DiscoverCard = () => (
               : "border-black/[0.05] bg-white"
           }`}
         >
-          <div>
-            <p className="text-sm font-semibold">{a.n}</p>
-            <p className="text-[11px] text-neutral-500">{a.d}</p>
+          <div className="flex items-center gap-3">
+            <span className="size-8 shrink-0">
+              <Mascot {...a.m} className="size-full scale-[1.35]" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold">{a.n}</p>
+              <p className="text-[11px] text-neutral-500">{a.d}</p>
+            </div>
           </div>
           <div className="text-right">
             <p className="flex items-center justify-end gap-1 text-xs font-medium">
@@ -181,7 +188,7 @@ export default function Section1() {
           <h2 className="font-display text-4xl leading-[1.05] tracking-tight text-foreground md:text-5xl">
             Your agent is ready.
             <br />
-            Now put it to work.
+            Now put it to <HeadingEnd shape="star" face="wink" tilt={8}>work.</HeadingEnd>
           </h2>
           <p className="text-base text-muted-foreground md:max-w-md md:justify-self-end md:text-lg">
             Find, hire and run autonomous agents in minutes, and pay only for

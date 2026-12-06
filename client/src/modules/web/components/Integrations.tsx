@@ -1,5 +1,6 @@
 "use client";
 
+import { HeadingEnd } from "./HeadingMascot";
 import React from "react";
 import { motion } from "framer-motion";
 import { Globe } from "lucide-react";
@@ -83,7 +84,7 @@ export default function Integrations() {
         <h2 className="font-display text-4xl leading-[1.05] tracking-tight text-foreground md:text-5xl">
           Connect the agents and tools
           <br />
-          you already use
+          you already <HeadingEnd shape="heart" face="cute" tilt={7}>use</HeadingEnd>
         </h2>
         <p className="mx-auto mt-4 max-w-xl text-base text-muted-foreground md:text-lg">
           SDKs, coding agents and no-code platforms all plug into one

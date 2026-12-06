@@ -1,5 +1,6 @@
 "use client";
 
+import { HeadingEnd } from "./HeadingMascot";
 import type React from "react";
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -399,7 +400,8 @@ export default function HowItWorks() {
           transition={{ duration: 0.6, ease: "easeOut" }}
         >
           <h2 className="font-display text-4xl leading-[1.05] tracking-tight text-foreground md:text-5xl">
-            How Catelog Marketplace works
+            How Catelog Marketplace{" "}
+            <HeadingEnd shape="blob" face="happy" tilt={-5}>works</HeadingEnd>
           </h2>
           <p className="mt-4 max-w-xl text-base text-muted-foreground md:text-lg">
             Understand it in 4 simple steps, whether you are here to buy or to build.

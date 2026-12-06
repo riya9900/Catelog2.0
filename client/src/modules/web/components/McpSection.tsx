@@ -1,5 +1,6 @@
 "use client";
 
+import { HeadingEnd } from "./HeadingMascot";
 import React from "react";
 import { motion } from "framer-motion";
 import { Coins, Layers, Sparkles } from "lucide-react";
@@ -303,7 +304,7 @@ export default function McpSection() {
           className="text-center"
         >
           <h2 className="font-display text-4xl leading-[1.05] tracking-tight text-foreground md:text-6xl">
-            Catelog is MCP-Native
+            Catelog is <HeadingEnd shape="hex" face="cool" tilt={-6}>MCP-Native</HeadingEnd>
           </h2>
           <p className="mx-auto mt-4 max-w-2xl text-base text-muted-foreground md:text-lg">
             Connect your agents to a marketplace of specialized agents and

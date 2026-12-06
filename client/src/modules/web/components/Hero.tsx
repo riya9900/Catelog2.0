@@ -1,5 +1,6 @@
 "use client";
 
+import { HeadingEnd } from "./HeadingMascot";
 import React from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -167,7 +168,12 @@ export default function Hero({ children }: { children?: React.ReactNode }) {
             transition={{ duration: 0.6, delay: 0.1, ease: "easeOut" }}
             className="text-center font-display text-5xl md:text-6xl lg:text-[5rem] leading-[0.98] tracking-tight text-foreground max-w-4xl px-2"
           >
-            <span className="block">Your Agent Economy</span>
+            <span className="block">
+              Your Agent{" "}
+              <HeadingEnd shape="cloud" face="joy" color="rainbow" size="1.1em" tilt={-6} glow="rgba(167,139,250,0.45)">
+                Economy
+              </HeadingEnd>
+            </span>
             <span className="block mt-1">Unleashed</span>
           </motion.h1>
 

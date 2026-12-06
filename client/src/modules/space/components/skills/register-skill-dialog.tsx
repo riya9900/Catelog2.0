@@ -515,10 +515,11 @@ export function RegisterSkillDialog({
                   </div>
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="text-sm font-medium text-foreground">How to publish?</span>
-                <DocsButton />
-              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <span className="text-sm font-medium text-foreground">How to publish?</span>
+              <DocsButton />
             </div>
 
             <div className="mt-4 space-y-2">
@@ -605,9 +606,6 @@ export function RegisterSkillDialog({
                               {inspecting ? "Scanning…" : "Find skills"}
                             </Button>
                           </div>
-                          <p className="text-xs text-zinc-700 dark:text-zinc-300">
-                            A whole repository works too. If it holds several skills you&apos;ll pick which one to publish.
-                          </p>
                         </div>
                       ) : (
                         <div className="space-y-2">

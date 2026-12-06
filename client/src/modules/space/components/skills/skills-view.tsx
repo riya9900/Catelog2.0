@@ -5,7 +5,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
 import { formatDistanceToNowStrict } from "date-fns";
-import { ExternalLink, FileArchive, Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { Bot, ExternalLink, FileArchive, Plus, Trash2 } from "lucide-react";
 import { Loupe } from "@lucasmarkes/hairline/react";
 import { api } from "../../../../../convex/_generated/api";
 import type { Doc } from "../../../../../convex/_generated/dataModel";
@@ -129,7 +130,14 @@ export function SkillsView() {
             </p>
           </div>
           {has && (
-            <div className="shrink-0">
+            <div className="shrink-0 flex items-center gap-2">
+              <Link
+                href="/space/creator/my-agents"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-background px-4 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-muted cursor-pointer"
+              >
+                <Bot className="size-3.5" />
+                Register agent
+              </Link>
               <RainbowButton type="button" size="sm" onClick={() => setDialog(true)} className="h-9 rounded-md px-4 text-xs font-medium cursor-pointer gap-1.5">
                 <Plus className="size-3.5" />
                 Add Skill
@@ -166,9 +174,18 @@ export function SkillsView() {
               <Loupe />
             </div>
             <div className="flex flex-col items-center gap-2 -mt-4">
-              <Button type="button" onClick={() => setDialog(true)} className="h-9 rounded-md px-4 text-xs font-medium cursor-pointer">
-                Add Skill
-              </Button>
+              <div className="flex items-center gap-3">
+                <Button type="button" onClick={() => setDialog(true)} className="h-9 rounded-md px-4 text-xs font-medium cursor-pointer">
+                  Add Skill
+                </Button>
+                <Link
+                  href="/space/creator/my-agents"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-background px-4 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-muted cursor-pointer"
+                >
+                  <Bot className="size-3.5" />
+                  Register agent
+                </Link>
+              </div>
               <p className="text-[11px] text-muted-foreground">GitHub repository · Skill folder · ZIP upload</p>
             </div>
           </div>

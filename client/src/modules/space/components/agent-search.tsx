@@ -1,5 +1,7 @@
 "use client";
 
+import { SKILL_CATEGORIES } from "@/lib/skill-meta";
+import { tagIcon } from "@/lib/tag-icons";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "convex/react";
@@ -10,10 +12,13 @@ import { motion } from "framer-motion";
 import { Search, Star, X } from "lucide-react";
 import { tagById } from "@/lib/agent-tags";
 import { tokensOf } from "@/lib/search-text";
+import { SkillLogo } from "./skills/skill-logo";
 import {
   highlightParts,
   localSearch,
+  localSkillSearch,
   type CatalogAgent,
+  type CatalogSkill,
   type SemanticResponse,
 } from "@/lib/agent-search";
 import { AgentLogo } from "./agent-logo";
@@ -119,6 +124,59 @@ function Row({
   );
 }
 
+function SkillRow({
+  skill,
+  query,
+  active,
+  onPick,
+  onHover,
+}: {
+  skill: CatalogSkill;
+  query: string;
+  active: boolean;
+  onPick: () => void;
+  onHover: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={active}
+      onMouseEnter={onHover}
+      onClick={onPick}
+      className={`flex w-full cursor-pointer items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors ${
+        active ? "bg-muted" : "hover:bg-muted/60"
+      }`}
+    >
+      <span className="flex size-9 shrink-0 items-center justify-center">
+        <SkillLogo color={skill.logoColor} className="h-9 w-auto" />
+      </span>
+      <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+        {highlightParts(skill.name, query).map((p, i) =>
+          p.mark ? (
+            <mark key={i} className="rounded-sm bg-amber-200/70 px-0.5 text-foreground dark:bg-amber-400/30">
+              {p.text}
+            </mark>
+          ) : (
+            <React.Fragment key={i}>{p.text}</React.Fragment>
+          ),
+        )}
+      </span>
+      <span className="hidden shrink-0 items-center gap-1.5 sm:flex">
+        {skill.tags.slice(0, 2).map((id) => (
+          <span key={id} className="rounded-full border border-neutral-300 bg-white px-2 py-0.5 text-[10px] text-black">
+            {SKILL_CATEGORIES.find((c) => c.id === id)?.label ?? id}
+          </span>
+        ))}
+      </span>
+      <span className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs tabular-nums text-foreground">
+        <Star className="size-3.5 fill-amber-400 text-amber-400" strokeWidth={1.5} />
+        {skill.ratingAvg.toFixed(1)}
+      </span>
+    </button>
+  );
+}
+
 function Heading({ children }: { children: React.ReactNode }) {
   return (
     <p className="px-3 pb-1 pt-3 text-xs font-medium text-black">{children}</p>
@@ -174,6 +232,7 @@ export function AgentSearch() {
   const catalog = useQuery(api.chefAgents.listForSearch) as
     | CatalogAgent[]
     | undefined;
+  const skillCatalog = useQuery(api.skills.listForSearch) as CatalogSkill[] | undefined;
   const recentRuns = useQuery(api.runs.myRecent);
   const activeRuns = (recentRuns ?? []).filter((r) =>
     ACTIVE_STATUSES.includes(r.status),
@@ -286,7 +345,19 @@ export function AgentSearch() {
     return top.length >= 3 ? top : FALLBACK_CHIPS;
   }, [catalog]);
 
-  const flat = term ? [...local, ...extras] : idle.list;
+  // skills are matched in the browser too, and listed after the agents
+  const localSkills = useMemo(
+    () => (skillCatalog && term ? localSkillSearch(skillCatalog, term, 4) : []),
+    [skillCatalog, term],
+  );
+
+  type Hit = { kind: "agent"; agent: CatalogAgent } | { kind: "skill"; skill: CatalogSkill };
+  const flat: Hit[] = term
+    ? [
+        ...[...local, ...extras].map((agent): Hit => ({ kind: "agent", agent })),
+        ...localSkills.map((skill): Hit => ({ kind: "skill", skill })),
+      ]
+    : idle.list.map((agent): Hit => ({ kind: "agent", agent }));
 
   useEffect(() => setCursor(0), [term]);
   useEffect(() => {
@@ -323,6 +394,14 @@ export function AgentSearch() {
     router.push(`/space/marketplace/${a.slug}`);
   };
 
+  const pickSkill = (s: CatalogSkill) => {
+    setOpen(false);
+    setQ("");
+    input.current?.blur();
+    router.push(`/space/marketplace/skills/${s.slug}`);
+  };
+  const pickHit = (h: Hit) => (h.kind === "agent" ? pick(h.agent) : pickSkill(h.skill));
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
       setOpen(false);
@@ -335,7 +414,7 @@ export function AgentSearch() {
       setCursor((c) => (c - 1 + flat.length) % flat.length);
     } else if (e.key === "Enter" && flat[cursor]) {
       e.preventDefault();
-      pick(flat[cursor]);
+      pickHit(flat[cursor]);
     }
   };
 
@@ -344,6 +423,7 @@ export function AgentSearch() {
     !!catalog &&
     local.length === 0 &&
     extras.length === 0 &&
+    localSkills.length === 0 &&
     !pending;
 
   return (
@@ -365,7 +445,7 @@ export function AgentSearch() {
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={onKeyDown}
-          placeholder="Search agents by name, task or tag"
+          placeholder="Search agents and skills by name, task or tag"
           role="combobox"
           aria-expanded={open}
           aria-controls="agent-search-list"
@@ -448,6 +528,39 @@ export function AgentSearch() {
                   ))}
                 </div>
 
+                <Heading>Skill categories</Heading>
+                <div className="flex flex-wrap gap-2 px-3 pb-2">
+                  {SKILL_CATEGORIES.slice(0, 10).map((c) => {
+                    const Icon = tagIcon(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setOpen(false);
+                          setQ("");
+                          input.current?.blur();
+                          router.push(`/space/marketplace?kind=skill&tag=${c.id}`);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-neutral-300 bg-white px-3.5 py-1.5 text-[10px] text-black transition-colors hover:bg-muted"
+                      >
+                        <Icon className="size-3 text-neutral-800" />
+                        {c.label}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      router.push("/space/marketplace?kind=skill");
+                    }}
+                    className="cursor-pointer rounded-full border border-neutral-300 bg-white px-3.5 py-1.5 text-[10px] text-black transition-colors hover:bg-muted"
+                  >
+                    All skills →
+                  </button>
+                </div>
+
                 {catalog === undefined && <SkeletonRows />}
                 {idle.list.length > 0 && (
                   <div className="mt-1 border-t border-border pt-0.5">
@@ -505,16 +618,36 @@ export function AgentSearch() {
               catalog &&
               local.length === 0 &&
               extras.length === 0 &&
+              localSkills.length === 0 &&
               pending && <SearchingLoop />}
+
+            {term && localSkills.length > 0 && (
+              <div className={local.length + extras.length > 0 ? "mt-1 border-t border-border pt-0.5" : ""}>
+                <Heading>Skills</Heading>
+                {localSkills.map((s, i) => {
+                  const idx = local.length + extras.length + i;
+                  return (
+                    <SkillRow
+                      key={s.id}
+                      skill={s}
+                      query={term}
+                      active={cursor === idx}
+                      onHover={() => setCursor(idx)}
+                      onPick={() => pickSkill(s)}
+                    />
+                  );
+                })}
+              </div>
+            )}
 
             {noResults && (
               <div className="px-3 py-8 text-center">
                 <p className="text-sm font-medium text-foreground">
-                  No agent found currently
+                  Nothing found currently
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Try a task like &ldquo;write cold emails&rdquo; or a single
-                  tag.
+                  Try a task like &ldquo;write cold emails&rdquo;, a skill name, or a
+                  single tag.
                 </p>
               </div>
             )}

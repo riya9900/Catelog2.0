@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
@@ -22,7 +22,7 @@ import {
   type PaginationState,
   type SortingState,
 } from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ArrowUpDown, SearchX, Star, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Star, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -40,11 +40,16 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
   STRIPED_ROWS,
 } from "@/components/ui/table";
 import { AGENT_TAGS, tagById } from "@/lib/agent-tags";
+import { SKILL_CATEGORIES } from "@/lib/skill-meta";
+import { tagIcon } from "@/lib/tag-icons";
+import { SkillLogo } from "../skills/skill-logo";
 import { api } from "../../../../../convex/_generated/api";
 import { AgentLogo } from "../agent-logo";
 import { ModelLogos } from "../agent-card";
 
-type Row = FunctionReturnType<typeof api.agents.listMarketplace>[number];
+type AgentRow = FunctionReturnType<typeof api.agents.listMarketplace>[number];
+/** Agents and skills share one grid. Skills carry `skill` and use category ids in `tags`. */
+type Row = AgentRow & { skill?: { logoColor: string; underReview: boolean } };
 
 // ─── table definition: module scope, so nothing here changes between renders ───────────────────────────────
 
@@ -62,32 +67,52 @@ const features = tableFeatures({
 
 const helper = createColumnHelper<typeof features, Row>();
 
+const rowHref = (r: Row) => (r.skill ? `/space/marketplace/skills/${r.slug}` : `/space/marketplace/${r.slug}`);
+
 const columns = helper.columns([
   helper.accessor("name", {
     id: "name",
     header: "Agent",
     sortFn: "text",
-    cell: ({ row }) => (
-      <Link href={`/space/marketplace/${row.original.slug}`} className="group flex min-w-[200px] items-center justify-start gap-3 pl-2 text-left">
-        <AgentLogo name={row.original.name} logoUrl={row.original.logoUrl} className="size-9 text-sm" />
-        <span className="truncate text-[13px] font-semibold text-foreground group-hover:underline">{row.original.name}</span>
-      </Link>
-    ),
+    cell: ({ row }) => {
+      const sk = row.original.skill;
+      const inner = (
+        <>
+          {sk ? (
+            <SkillLogo color={sk.logoColor} className="h-9 w-auto shrink-0" />
+          ) : (
+            <AgentLogo name={row.original.name} logoUrl={row.original.logoUrl} className="size-9 text-sm" />
+          )}
+          <span className="truncate text-[13px] font-semibold text-foreground group-hover:underline">{row.original.name}</span>
+          {sk?.underReview && <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-foreground">Under review</span>}
+        </>
+      );
+      const cls = "group flex min-w-[200px] items-center justify-start gap-3 pl-2 text-left";
+      return (
+        <Link href={rowHref(row.original)} className={cls}>
+          {inner}
+        </Link>
+      );
+    },
   }),
   helper.accessor("tags", {
     id: "tags",
-    header: "Tags",
+    header: "Tags/Category",
     enableSorting: false,
     filterFn: "arrIncludes",
-    cell: ({ getValue }) => {
+    cell: ({ getValue, row }) => {
       const tags = getValue();
       return (
         <div className="flex flex-wrap items-center justify-center gap-1">
-          {tags.slice(0, 2).map((t) => (
-            <Badge key={t} variant="secondary" className="whitespace-nowrap font-normal text-black dark:text-white">
-              {tagById(t)?.label ?? t}
-            </Badge>
-          ))}
+          {tags.slice(0, 2).map((t) => {
+            const Icon = tagIcon(t);
+            return (
+              <Badge key={t} variant="outline" className="gap-1.5 whitespace-nowrap border-neutral-300 bg-white font-normal text-black">
+                <Icon className="size-3.5 text-neutral-800" />
+                {(row.original.skill ? SKILL_CATEGORIES.find((c) => c.id === t)?.label : tagById(t)?.label) ?? t}
+              </Badge>
+            );
+          })}
           {tags.length > 2 && <span className="text-[11px] text-black dark:text-white">+{tags.length - 2}</span>}
         </div>
       );
@@ -99,7 +124,7 @@ const columns = helper.columns([
     enableSorting: false,
     enableColumnFilter: false,
     cell: ({ getValue, row }) =>
-      row.original.selfHosted ? (
+      row.original.selfHosted || row.original.skill ? (
         // Self-hosted agents bring their own models, so there is nothing to show here
         <span title="Not applicable" className="cursor-default text-xs text-muted-foreground">
           N/A
@@ -172,8 +197,9 @@ function stateFromUrl(sp: URLSearchParams): UrlState {
   };
 }
 
-function urlFromState(s: UrlState): string {
+function urlFromState(s: UrlState, kind: string = "all"): string {
   const sp = new URLSearchParams();
+  if (kind !== "all") sp.set("kind", kind);
   const tag = (s.columnFilters.find((f) => f.id === "tags")?.value as string[] | undefined)?.[0];
   if (tag) sp.set("tag", tag);
   const sort = s.sorting[0];
@@ -185,10 +211,10 @@ function urlFromState(s: UrlState): string {
 }
 
 /** Writes the table's own state into the address bar (replace, so Back is not flooded). Renders nothing. */
-function UrlWriter({ state }: { state: UrlState }) {
+function UrlWriter({ state, kind }: { state: UrlState; kind: string }) {
   const router = useRouter();
   const pathname = usePathname();
-  const next = urlFromState(state);
+  const next = urlFromState(state, kind);
   useEffect(() => {
     const current = window.location.search.replace(/^\?/, "");
     if (current !== next) router.replace(next ? `${pathname}?${next}` : pathname, { scroll: false });
@@ -214,6 +240,7 @@ function pageWindow(current: number, total: number): (number | "gap-a" | "gap-b"
 // ─── the grid ────────────────────────────────────────────────────────────────────────────────────────────────
 
 type Kind = "all" | "agents" | "hosted" | "skill";
+const kindFromUrl = (k: string | null): Kind => (k === "agents" || k === "hosted" || k === "skill" ? k : "all");
 const KINDS: { id: Kind; label: string }[] = [
   { id: "all", label: "All" },
   { id: "agents", label: "Agents" },
@@ -223,14 +250,38 @@ const KINDS: { id: Kind; label: string }[] = [
 
 export function MarketplaceTable() {
   const router = useRouter();
-  const allRows = useQuery(api.agents.listMarketplace);
+  const searchParams = useSearchParams();
+  const agentRows = useQuery(api.agents.listMarketplace);
+  const skillRows = useQuery(api.skills.listMarketplace);
+  const allRows = useMemo<Row[] | undefined>(() => {
+    if (agentRows === undefined || skillRows === undefined) return undefined;
+    const skills: Row[] = skillRows.map((s) => ({
+      id: s.id,
+      slug: s.slug,
+      name: s.name,
+      description: s.description,
+      logoUrl: null,
+      selfHosted: false,
+      tags: s.categories,
+      models: [],
+      ratingAvg: s.ratingAvg,
+      ratingCount: s.ratingCount,
+      priceLabel: "Free",
+      priceMicros: 0,
+      totalRuns: 0,
+      successRate: null,
+      avgLatencyMs: null,
+      createdAt: s.createdAt,
+      skill: { logoColor: s.logoColor, underReview: s.underReview },
+    }));
+    return [...agentRows, ...skills];
+  }, [agentRows, skillRows]);
   // "All" by default: everything is listed. Skills get their own listing later.
-  const [kind, setKind] = useState<Kind>("all");
+  const [kind, setKind] = useState<Kind>(() => kindFromUrl(searchParams.get("kind")));
   const rows = useMemo(
-    () => (allRows === undefined ? undefined : kind === "agents" ? allRows.filter((r) => !r.selfHosted) : kind === "hosted" ? allRows.filter((r) => r.selfHosted) : kind === "skill" ? [] : allRows),
+    () => (allRows === undefined ? undefined : kind === "agents" ? allRows.filter((r) => !r.selfHosted && !r.skill) : kind === "hosted" ? allRows.filter((r) => r.selfHosted) : kind === "skill" ? allRows.filter((r) => r.skill) : allRows),
     [allRows, kind],
   );
-  const searchParams = useSearchParams();
   const [initialState] = useState(() => stateFromUrl(new URLSearchParams(searchParams.toString())));
 
   // The table's own store owns sorting, filters and paging. The owner render selects nothing; each region below
@@ -247,6 +298,21 @@ export function MarketplaceTable() {
     () => ({}),
   );
 
+  // A link from elsewhere (the search bar's skill categories) changes ?kind= and ?tag= while this page is open.
+  // The URL writer keeps the URL equal to the table's own state, so this only acts on outside changes.
+  const spKey = searchParams.toString();
+  useEffect(() => {
+    const sp = new URLSearchParams(spKey);
+    const want = kindFromUrl(sp.get("kind"));
+    setKind((k) => (k === want ? k : want));
+    const tag = sp.get("tag") ?? undefined;
+    const cur = (table.getColumn("tags")?.getFilterValue() as string[] | undefined)?.[0];
+    if (tag !== cur) {
+      table.getColumn("tags")?.setFilterValue(tag ? [tag] : undefined);
+      table.setPageIndex(0);
+    }
+  }, [spKey, table]);
+
   const loading = rows === undefined;
 
   return (
@@ -261,13 +327,17 @@ export function MarketplaceTable() {
           };
           return (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin" role="group" aria-label="Filter by tag">
-                {AGENT_TAGS.map((t) => (
-                  <Chip key={t.id} selected={active === t.id} onClick={() => pick(active === t.id ? undefined : t.id)}>
-                    {t.label}
-                  </Chip>
-                ))}
-              </div>
+              <TagScroller>
+                {(kind === "skill" ? SKILL_CATEGORIES : AGENT_TAGS).map((t) => {
+                  const Icon = tagIcon(t.id);
+                  return (
+                    <Chip key={t.id} selected={active === t.id} onClick={() => pick(active === t.id ? undefined : t.id)}>
+                      <Icon className={`size-3.5 ${active === t.id ? "text-white" : "text-neutral-800"}`} />
+                      {t.label}
+                    </Chip>
+                  );
+                })}
+              </TagScroller>
               <div className="inline-flex shrink-0 rounded-lg border border-border bg-muted p-0.5" role="group" aria-label="Filter by type">
                 {KINDS.map((k) => (
                   <button
@@ -276,6 +346,7 @@ export function MarketplaceTable() {
                     aria-pressed={kind === k.id}
                     onClick={() => {
                       setKind(k.id);
+                      table.getColumn("tags")?.setFilterValue(undefined); // tag and category lists differ per tab
                       table.setPageIndex(0);
                     }}
                     className={`cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition-colors ${
@@ -359,10 +430,10 @@ export function MarketplaceTable() {
                     <TableRow className="border-0 hover:bg-transparent">
                       <TableCell colSpan={columns.length} className="py-16 text-center">
                         <div className="mx-auto flex max-w-xs flex-col items-center gap-2">
-                          <SearchX className="size-7 text-muted-foreground" strokeWidth={1.5} />
-                          <p className="text-sm font-medium">{kind === "skill" ? "Skills are coming soon" : "No agents match"}</p>
+                          <EmptyIso className="w-56" />
+                          <p className="text-sm font-medium">{kind === "skill" ? "No skills match" : "No agents match"}</p>
                           <p className="text-xs text-muted-foreground">
-                            {kind === "skill" ? "Published skills will be listed here." : "Try another tag."}
+                            {kind === "skill" ? "Try another category, or publish one." : "Try another tag."}
                           </p>
                           <Button
                             variant="outline"
@@ -382,7 +453,7 @@ export function MarketplaceTable() {
                 return list.map((row) => (
                   <TableRow
                     key={row.id}
-                    onClick={() => router.push(`/space/marketplace/${row.original.slug}`)}
+                    onClick={() => router.push(rowHref(row.original))}
                     className="cursor-pointer border-0"
                   >
                     {row.getAllCells().map((cell) => (
@@ -475,7 +546,7 @@ export function MarketplaceTable() {
 
       {/* shareable link: sorting, tag filter and page go to the URL */}
       <table.Subscribe selector={(s) => ({ sorting: s.sorting, columnFilters: s.columnFilters, pagination: s.pagination })}>
-        {(s) => <UrlWriter state={s} />}
+        {(s) => <UrlWriter state={s} kind={kind} />}
       </table.Subscribe>
     </div>
   );
@@ -486,12 +557,87 @@ function Chip({ selected, onClick, children }: { selected: boolean; onClick: () 
     <button
       type="button"
       aria-pressed={selected}
+     
       onClick={onClick}
-      className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border bg-white px-3 text-xs font-medium text-black transition-colors ${
-        selected ? "border-black ring-1 ring-black" : "border-neutral-300 hover:border-neutral-500"
+      className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition-colors ${
+        selected ? "border-black bg-black text-white" : "border-neutral-300 bg-white text-black hover:border-neutral-500"
       }`}
     >
       {children}
     </button>
+  );
+}
+
+/** One row of chips that scrolls sideways. No scrollbar: arrows at each end show there is more and do the scrolling. */
+function TagScroller({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edge, setEdge] = useState({ left: false, right: false });
+
+  const measure = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    setEdge({ left: el.scrollLeft > 2, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
+  }, []);
+
+  useEffect(() => {
+    measure();
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measure]);
+
+  const by = (dir: 1 | -1) => ref.current?.scrollBy({ left: dir * Math.max(200, ref.current.clientWidth * 0.7), behavior: "smooth" });
+  const arrow =
+    "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-neutral-300 bg-white text-black transition-colors hover:border-neutral-500 disabled:cursor-default disabled:opacity-30 disabled:hover:border-neutral-300";
+
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-2" role="group" aria-label="Filter by tag">
+      <button type="button" aria-label="Scroll tags left" disabled={!edge.left} onClick={() => by(-1)} className={arrow}>
+        <ChevronLeft className="size-4" />
+      </button>
+      {/* padding keeps the chip borders from being clipped by the scroll box */}
+      <div
+        ref={ref}
+        onScroll={measure}
+        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-0.5 py-1 no-scrollbar"
+      >
+        {children}
+      </div>
+      <button type="button" aria-label="Scroll tags right" disabled={!edge.right} onClick={() => by(1)} className={arrow}>
+        <ChevronRight className="size-4" />
+      </button>
+    </div>
+  );
+}
+
+/** Isometric "nothing found": an empty card floating over a slab, with a crossed-out magnifier. */
+function EmptyIso({ className }: { className?: string }) {
+  const ink = "var(--foreground)";
+  return (
+    <svg viewBox="0 0 240 190" fill="none" className={className} aria-hidden>
+      <ellipse cx="120" cy="168" rx="78" ry="16" fill={ink} opacity="0.06" />
+      {/* slab */}
+      <path d="M120 100 L190 135 L120 170 L50 135 Z" fill="var(--background)" stroke={ink} strokeWidth="1.6" strokeLinejoin="round" />
+      <path d="M50 135 L120 170 L120 181 L50 146 Z" fill={ink} opacity="0.14" stroke={ink} strokeWidth="1.6" strokeLinejoin="round" />
+      <path d="M190 135 L120 170 L120 181 L190 146 Z" fill={ink} opacity="0.28" stroke={ink} strokeWidth="1.6" strokeLinejoin="round" />
+      {/* grid on the slab */}
+      <path d="M85 117.5 L155 152.5 M155 117.5 L85 152.5" stroke={ink} strokeWidth="0.8" opacity="0.25" />
+      {/* guide lines */}
+      <path d="M120 106 V84 M80 80 V108 M160 80 V108" stroke={ink} strokeWidth="1.2" strokeDasharray="2.5 3.5" opacity="0.5" />
+      {/* floating empty card */}
+      <path d="M120 40 L172 66 L120 92 L68 66 Z" fill="var(--background)" stroke={ink} strokeWidth="1.8" strokeDasharray="5 4" strokeLinejoin="round" />
+      <path d="M92 60 L124 76 M104 54 L136 70" stroke={ink} strokeWidth="1.6" strokeLinecap="round" opacity="0.35" />
+      <path d="M143 80 L151 76" stroke={ink} strokeWidth="1.6" strokeLinecap="round" opacity="0.35" />
+      {/* magnifier */}
+      <g transform="translate(166 30)">
+        <g className="empty-glass">
+          <path d="M13 13 L27 27" stroke={ink} strokeWidth="4.5" strokeLinecap="round" />
+          <circle cx="0" cy="0" r="17" fill="var(--background)" fillOpacity="0.55" stroke={ink} strokeWidth="2.2" />
+          <path d="M-6 -6 L6 6 M6 -6 L-6 6" stroke={ink} strokeWidth="2.2" strokeLinecap="round" />
+        </g>
+      </g>
+    </svg>
   );
 }

@@ -330,6 +330,8 @@ export function AgentPageView({ agent }: { agent: AgentPageData }) {
                 <AgentReviews
                   slug={agent.slug}
                   initial={agent.reviews.map((r) => ({ ...r, userAvatar: r.userAvatar }))}
+                  ratingAvg={agent.ratingAvg}
+                  ratingCount={agent.ratingCount}
                 />
               </Row>
             </>
@@ -355,6 +357,8 @@ export function AgentPageView({ agent }: { agent: AgentPageData }) {
               <AgentReviews
                 slug={agent.slug}
                 initial={agent.reviews.map((r) => ({ ...r, userAvatar: r.userAvatar }))}
+                ratingAvg={agent.ratingAvg}
+                ratingCount={agent.ratingCount}
               />
             </Row>
           </AgentHistoryGate>

@@ -28,7 +28,7 @@ import {
   MarketplaceIso,
   MoreIso,
   RunsIso,
-  TransactionsIso,
+  PipelineIso,
 } from "@/components/sidebar-iso-icons";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -52,6 +52,7 @@ import {
 /** Collapsed by default under "More". */
 const MORE_LINKS = [
   { label: "Wallet", href: "/space/wallet" },
+  { label: "Transactions", href: "/space/transactions" },
   { label: "Creator space", href: "/space/creator" },
   { label: "Agents approval", href: "/space/approvals" },
 ];
@@ -85,7 +86,7 @@ const NAV_LINKS = [
   { label: "Home", href: "/space", icon: HomeIso },
   { label: "Marketplace", href: "/space/marketplace", icon: MarketplaceIso },
   { label: "Recent Runs", href: "/space/runs", icon: RunsIso },
-  { label: "Transactions", href: "/space/transactions", icon: TransactionsIso },
+  { label: "Agent Pipeline", href: "/space/pipeline", icon: PipelineIso },
 ];
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {

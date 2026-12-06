@@ -1,4 +1,5 @@
 import { AGENT_TAGS } from "@/lib/agent-tags";
+import { SKILL_CATEGORIES } from "@/lib/skill-meta";
 import { editDistance, normalize, tokensOf } from "@/lib/search-text";
 
 /**
@@ -17,6 +18,18 @@ export type CatalogAgent = {
   ratingAvg: number;
   ratingCount: number;
   /** Start of the description: searched, never shown. */
+  blurb: string;
+};
+
+/** One skill as the search bar needs it (see skills.listForSearch). `tags` are skill category ids. */
+export type CatalogSkill = {
+  id: string;
+  slug: string;
+  name: string;
+  tags: string[];
+  logoColor: string;
+  ratingAvg: number;
+  ratingCount: number;
   blurb: string;
 };
 
@@ -41,6 +54,10 @@ const TAG_WORDS = new Map<string, string[]>(
   AGENT_TAGS.map((t) => [t.id, [t.label, ...t.keywords].flatMap((s) => normalize(s).split(" ")).filter(Boolean)]),
 );
 
+const SKILL_WORDS = new Map<string, string[]>(
+  SKILL_CATEGORIES.map((c) => [c.id, [c.label, c.id.replace(/-/g, " ")].flatMap((s) => normalize(s).split(" ")).filter(Boolean)]),
+);
+
 const startsWithWord = (words: string[], t: string) => words.some((w) => w.startsWith(t));
 
 /**
@@ -48,10 +65,21 @@ const startsWithWord = (words: string[], t: string) => words.some((w) => w.start
  * then the description, with small typos forgiven. Returns best first.
  */
 export function localSearch(list: CatalogAgent[], q: string, limit = 6): CatalogAgent[] {
+  return rank(list, q, limit, TAG_WORDS);
+}
+
+/** The same ranking for skills: name, then category words, then the description. */
+export function localSkillSearch(list: CatalogSkill[], q: string, limit = 4): CatalogSkill[] {
+  return rank(list, q, limit, SKILL_WORDS);
+}
+
+type Searchable = { name: string; tags: string[]; blurb: string; ratingAvg: number };
+
+function rank<T extends Searchable>(list: T[], q: string, limit: number, words: Map<string, string[]>): T[] {
   const full = normalize(q);
   if (full.length < 1) return [];
   const tokens = tokensOf(q);
-  const scored: { a: CatalogAgent; score: number }[] = [];
+  const scored: { a: T; score: number }[] = [];
 
   for (const a of list) {
     const name = normalize(a.name);
@@ -63,7 +91,7 @@ export function localSearch(list: CatalogAgent[], q: string, limit = 6): Catalog
     else if (startsWithWord(nameWords, full)) score += 80;
     else if (full.length >= 2 && name.includes(full)) score += 65;
 
-    const tagWords = a.tags.flatMap((id) => TAG_WORDS.get(id) ?? []);
+    const tagWords = a.tags.flatMap((id) => words.get(id) ?? []);
     const blurbWords = normalize(a.blurb).split(" ");
 
     let matched = 0;

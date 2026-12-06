@@ -161,8 +161,11 @@ function Avatar({ src, name }: { src: string | null; name: string }) {
   );
 }
 
-function ReviewForm({ slug, onClose }: { slug: string; onClose: () => void }) {
-  const create = useMutation(api.reviews.create);
+/** Agents and skills share this UI; each has its own review table and functions. */
+const reviewApi = (kind: "agent" | "skill") => (kind === "skill" ? api.skillReviews : api.reviews);
+
+function ReviewForm({ slug, kind, onClose }: { slug: string; kind: "agent" | "skill"; onClose: () => void }) {
+  const create = useMutation(reviewApi(kind).create as typeof api.reviews.create);
   const [rating, setRating] = React.useState(0);
   const [hover, setHover] = React.useState(0);
   const [comment, setComment] = React.useState("");
@@ -175,7 +178,7 @@ function ReviewForm({ slug, onClose }: { slug: string; onClose: () => void }) {
     setBusy(true);
     try {
       await create({ slug, rating, comment });
-      await refreshAgentPage(slug);
+      if (kind === "agent") await refreshAgentPage(slug);
       toast.success("Thanks for your review");
       onClose();
     } catch (e) {
@@ -186,7 +189,7 @@ function ReviewForm({ slug, onClose }: { slug: string; onClose: () => void }) {
   }
 
   return (
-    <div className="space-y-3 rounded-xl border border-border p-4">
+    <div className="space-y-3">
       <div className="flex items-center justify-between gap-3">
         <AgentRating value={hover || rating} align="left" />
         <StarInput value={rating} onChange={setRating} onHover={setHover} />
@@ -291,21 +294,29 @@ function ReviewRow({
 export function AgentReviews({
   slug,
   initial,
+  kind = "agent",
+  ratingAvg,
+  ratingCount,
 }: {
   slug: string;
   initial: ReviewItem[];
+  kind?: "agent" | "skill";
+  /** Shown in the box header when given. */
+  ratingAvg?: number;
+  ratingCount?: number;
 }) {
-  const status = useQuery(api.reviews.status, { slug });
+  const R = reviewApi(kind) as typeof api.reviews;
+  const status = useQuery(R.status, { slug });
   const {
     results,
     status: pageStatus,
   } = usePaginatedQuery(
-    api.reviews.list,
+    R.list,
     { slug },
     { initialNumItems: PAGE_SIZE },
   );
-  const removeReview = useMutation(api.reviews.remove);
-  const likeReview = useMutation(api.reviews.like);
+  const removeReview = useMutation(R.remove);
+  const likeReview = useMutation(R.like);
   const [liked, setLiked] = React.useState<Set<string>>(new Set());
   React.useEffect(() => setLiked(readLiked()), []);
 
@@ -332,7 +343,7 @@ export function AgentReviews({
   async function onDelete(r: ReviewItem) {
     try {
       await removeReview({ slug, reviewId: r.id as never });
-      await refreshAgentPage(slug);
+      if (kind === "agent") await refreshAgentPage(slug);
       toast.success("Review deleted");
     } catch (e) {
       toast.error(errMessage(e, "Could not delete your review."));
@@ -343,7 +354,7 @@ export function AgentReviews({
   let formArea: React.ReactNode = null;
   if (status?.signedIn && status.canReview) {
     formArea = writing ? (
-      <ReviewForm slug={slug} onClose={() => setWriting(false)} />
+      <ReviewForm slug={slug} kind={kind} onClose={() => setWriting(false)} />
     ) : (
       <div>
         <Button size="sm" variant="default" onClick={() => setWriting(true)}>
@@ -355,42 +366,56 @@ export function AgentReviews({
   } else if (status?.signedIn && !status.canReview)
     formArea = (
       <p className="text-xs text-muted-foreground">
-        Run this agent once to leave a review.
+        {kind === "skill" ? "Reviews are unavailable for this skill." : "Run this agent once to leave a review."}
       </p>
     );
   else if (status && !status.signedIn)
     formArea = (
       <p className="text-xs text-muted-foreground">
-        Sign in and run this agent to leave a review.
+        {kind === "skill" ? "Sign in to leave a review." : "Sign in and run this agent to leave a review."}
       </p>
     );
 
+  const hasSummary = ratingAvg !== undefined && ratingCount !== undefined;
   return (
-    <div className="space-y-5">
-      {formArea}
+    <div className="overflow-hidden rounded-sm border border-neutral-300 bg-white dark:bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-300 bg-neutral-50 px-5 py-4 dark:bg-muted/40">
+        {hasSummary ? (
+          <div className="flex items-center gap-3">
+            <span className="text-3xl font-semibold tabular-nums leading-none text-foreground">
+              {ratingCount > 0 ? ratingAvg.toFixed(1) : "–"}
+            </span>
+            <div className="space-y-1">
+              <Stars value={ratingCount > 0 ? ratingAvg : 0} />
+              <p className="text-xs text-muted-foreground">
+                {ratingCount > 0 ? `${ratingCount} review${ratingCount === 1 ? "" : "s"}` : "No reviews yet"}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <span className="text-sm font-medium text-foreground">Reviews</span>
+        )}
+        {!writing && <div className="shrink-0">{formArea}</div>}
+      </div>
+
+      {writing && <div className="border-b border-neutral-300 p-4">{formArea}</div>}
 
       {items.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border px-6 py-8 text-center">
-          <div className="w-56 max-w-full">
+        <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+          <div className="w-48 max-w-full">
             <Loupe />
           </div>
           <p className="text-sm text-muted-foreground">
-            No review yet, be first to use and review!
+            {kind === "skill" ? "No reviews yet. Be the first to review this skill!" : "No review yet, be first to use and review!"}
           </p>
         </div>
       ) : (
-        <div className="max-h-[32rem] overflow-y-auto scrollbar-thin border-b p-2">
-          <ul className="divide-y divide-border">
-            {items.map((r) => (
-              <ReviewRow
-                key={r.id}
-                r={r}
-                liked={liked.has(r.id)}
-                onLike={() => onLike(r)}
-                onDelete={() => onDelete(r)}
-              />
-            ))}
-          </ul>
+        <div className="max-h-[32rem] divide-y divide-neutral-300 overflow-y-auto scrollbar-thin">
+          {items.map((r) => (
+            <ul key={r.id} className="px-5 py-4">
+              <ReviewRow r={r} liked={liked.has(r.id)} onLike={() => onLike(r)} onDelete={() => onDelete(r)} />
+            </ul>
+          ))}
         </div>
       )}
     </div>

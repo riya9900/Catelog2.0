@@ -213,6 +213,9 @@ export default defineSchema({
     status: v.union(v.literal("under_review"), v.literal("published"), v.literal("removed")),
     /** When the 48-hour review window closes. */
     reviewEndsAt: v.number(),
+    /** Review average (half stars) and count; kept in step by skillReviews. Missing = no reviews. */
+    ratingAvg: v.optional(v.number()),
+    ratingCount: v.optional(v.number()),
     legalAcceptedAt: v.number(),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -222,6 +225,17 @@ export default defineSchema({
     .index("by_sourceKey", ["sourceKey"])
     // Hourly job promotes skills whose review window has passed
     .index("by_status_reviewEndsAt", ["status", "reviewEndsAt"]),
+
+  skill_reviews: defineTable({
+    skillId: v.id("skills"),
+    userId: v.string(),
+    userName: v.string(),
+    userAvatar: v.optional(v.string()),
+    rating: v.number(),
+    comment: v.string(),
+    likes: v.optional(v.number()),
+    createdAt: v.number(),
+  }).index("by_skill_created", ["skillId", "createdAt"]),
 
   // Version history: one row per published version (the newest row is the current version).
   // Written by agents.reRegister; older agents get their first row backfilled on their first re-register.

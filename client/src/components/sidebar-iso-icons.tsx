@@ -233,6 +233,17 @@ export const TransactionsIso = makeIcon("TransactionsIso", [
   ...extrude("xy", arrow(5.2, -1), 0, 1.1),
 ]);
 
+/** A small workflow graph: three steps in a row with a branch off the middle one. */
+export const PipelineIso = makeIcon("PipelineIso", [
+  ...extrude("xy", rect(0, 0, 2.6, 2.6), 0, 1.4),
+  ...extrude("xy", rect(4.7, 0, 7.3, 2.6), 0, 1.4),
+  ...extrude("xy", rect(4.7, 4.6, 7.3, 7.2), 0, 1.4),
+  ...extrude("xy", rect(9.4, 0, 12, 2.6), 0, 1.4),
+  onFloor(1.4, [[2.6, 1.3], [4.7, 1.3]]),
+  onFloor(1.4, [[7.3, 1.3], [9.4, 1.3]]),
+  onFloor(1.4, [[6, 2.6], [6, 4.6]]),
+]);
+
 export const MoreIso = makeIcon("MoreIso", [
   ...extrude("xy", rect(0, 0, 7, 7), 0, 0.9, { dashed: true }),
   ...extrude("xy", rect(0, 0, 7, 7), 2.4, 0.9),

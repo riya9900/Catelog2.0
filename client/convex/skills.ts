@@ -1,5 +1,7 @@
 import { internalMutation, mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
+import { components } from "./_generated/api";
 import {
   SKILL_CATEGORIES,
   SKILL_DESCRIPTION_MAX,
@@ -178,5 +180,76 @@ export const promoteReviewed = internalMutation({
       .take(PROMOTE_BATCH);
     for (const s of due) await ctx.db.patch(s._id, { status: "published", updatedAt: Date.now() });
     return { promoted: due.length };
+  },
+});
+
+/**
+ * Every live skill (under review or published) as one lean row for the marketplace table.
+ * Rows share the agents' column shape so the same grid can show both.
+ */
+export const listMarketplace = query({
+  args: {},
+  handler: async (ctx) => {
+    const live: Doc<"skills">[] = [];
+    for (const status of ["published", "under_review"] as const) {
+      live.push(...(await ctx.db.query("skills").withIndex("by_status_reviewEndsAt", (q) => q.eq("status", status)).take(500)));
+    }
+    return live
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((s) => ({
+        id: s._id as string,
+        slug: s.slug,
+        name: s.name,
+        description: s.description,
+        categories: s.categories,
+        logoColor: s.logoColor,
+        license: s.license,
+        underReview: s.status === "under_review",
+        sourceUrl:
+          s.source.type === "github" ? `${s.source.repoUrl}/tree/${s.source.branch}${s.source.path ? `/${s.source.path}` : ""}` : null,
+        ratingAvg: s.ratingAvg ?? 0,
+        ratingCount: s.ratingCount ?? 0,
+        createdAt: s.createdAt,
+      }));
+  },
+});
+
+/** One skill for its page, with the creator's name. Removed skills are not found. */
+export const getBySlug = query({
+  args: { slug: v.string() },
+  handler: async (ctx, { slug }) => {
+    const s = await ctx.db.query("skills").withIndex("by_slug", (q) => q.eq("slug", slug)).first();
+    if (!s || s.status === "removed") return null;
+    const owner = await (ctx as any)
+      .runQuery(components.betterAuth.adapter.findOne, { model: "user", where: [{ field: "_id", value: s.ownerId }] })
+      .catch(() => null);
+    const { ownerId: _o, legalAcceptedAt: _l, sourceKey: _k, ...pub } = s;
+    return {
+      ...pub,
+      ratingAvg: s.ratingAvg ?? 0,
+      ratingCount: s.ratingCount ?? 0,
+      owner: { name: (owner?.name as string | undefined) ?? "Unknown creator", image: (owner?.image as string | null | undefined) ?? null },
+    };
+  },
+});
+
+/** Slim list of live skills for the search bar, which ranks them in the browser. Public fields only. */
+export const listForSearch = query({
+  args: {},
+  handler: async (ctx) => {
+    const live: Doc<"skills">[] = [];
+    for (const status of ["published", "under_review"] as const) {
+      live.push(...(await ctx.db.query("skills").withIndex("by_status_reviewEndsAt", (q) => q.eq("status", status)).take(500)));
+    }
+    return live.map((s) => ({
+      id: s._id as string,
+      slug: s.slug,
+      name: s.name,
+      tags: s.categories,
+      logoColor: s.logoColor,
+      ratingAvg: s.ratingAvg ?? 0,
+      ratingCount: s.ratingCount ?? 0,
+      blurb: s.description.slice(0, 320),
+    }));
   },
 });

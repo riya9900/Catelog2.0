@@ -44,14 +44,14 @@ export function TagInput({
         {value.map((v) => (
           <span
             key={v}
-            className={`inline-flex items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/15 py-0.5 pl-2 pr-1 text-xs font-medium text-foreground ${mono ? "font-mono" : ""}`}
+            className={`inline-flex items-center gap-1 rounded-md border border-border bg-muted py-0.5 pl-2 pr-1 text-xs font-medium text-foreground ${mono ? "font-mono" : ""}`}
           >
             {v}
             <button
               type="button"
               aria-label={`Remove ${v}`}
               onClick={() => onChange(value.filter((x) => x !== v))}
-              className="flex size-4 cursor-pointer items-center justify-center rounded hover:bg-violet-500/25"
+              className="flex size-4 cursor-pointer items-center justify-center rounded hover:bg-border"
             >
               <X className="size-3" />
             </button>

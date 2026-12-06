@@ -1,5 +1,6 @@
 "use client";
 
+import { AgentLogo as SharedAgentLogo } from "../agent-logo";
 import React from "react";
 import Link from "next/link";
 import { usePaginatedQuery } from "convex/react";
@@ -101,18 +102,7 @@ function ago(t: number) {
 }
 
 function AgentLogo({ name, src }: { name: string; src: string | null }) {
-  return src ? (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt={name}
-      className="size-8 shrink-0 rounded-lg object-cover"
-    />
-  ) : (
-    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-xs font-semibold text-muted-foreground">
-      {name.trim().charAt(0).toUpperCase() || "?"}
-    </span>
-  );
+  return <SharedAgentLogo name={name || "?"} logoUrl={src} className="size-8 text-xs" animated={false} />;
 }
 
 export function RunsTable() {

@@ -14,7 +14,7 @@ export function ReadmeView({ markdown, repo, branch }: { markdown: string; repo:
   };
 
   return (
-    <div className="flex flex-col gap-3 break-words text-sm leading-relaxed text-foreground">
+    <div className="flex min-w-0 flex-col gap-3 break-words text-sm leading-relaxed text-foreground">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         urlTransform={(url, key) => resolve(url, key === "src")}
@@ -29,7 +29,7 @@ export function ReadmeView({ markdown, repo, branch }: { markdown: string; repo:
               href={href}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-medium text-violet-700 underline underline-offset-2 dark:text-violet-300"
+              className="font-medium text-foreground underline underline-offset-2"
             >
               {children}
             </a>
@@ -42,7 +42,7 @@ export function ReadmeView({ markdown, repo, branch }: { markdown: string; repo:
           ul: ({ children }) => <ul className="ml-5 list-disc space-y-1">{children}</ul>,
           ol: ({ children }) => <ol className="ml-5 list-decimal space-y-1">{children}</ol>,
           blockquote: ({ children }) => (
-            <blockquote className="border-l-2 border-violet-500/60 pl-3">{children}</blockquote>
+            <blockquote className="border-l-2 border-border pl-3">{children}</blockquote>
           ),
           hr: () => <hr className="border-border" />,
           code: ({ className, children }) =>

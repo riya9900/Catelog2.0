@@ -3,7 +3,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
+import { useMutation } from "convex/react";
 import { formatDistanceToNow } from "date-fns";
+import { api } from "../../../../../convex/_generated/api";
 import {
   AlertTriangle,
   ArrowRight,
@@ -33,6 +35,7 @@ import { VectorScan } from "./vector-scan";
 import { ReadmeView } from "./readme-view";
 import { ProfileStep, draftFromScan, profileProblem, type ProfileDraft } from "./profile-step";
 import { AssetsStep, EMPTY_ASSETS, revokeAssets, type AssetsDraft } from "./assets-step";
+import { AgreementStep, EMPTY_AGREEMENT, agreementOk, type AgreementDraft } from "./agreement-step";
 
 const STEPS = [
   { id: "repository", label: "Repository", icon: FolderGit2 },
@@ -45,20 +48,18 @@ const STEP_COPY = [
   {
     title: "Submit your GitHub repository",
     sub: "We'll fetch everything we can from the repository, so you don't have to type it.",
-    railTitle: "Add your repository",
-    rail: "Paste a public GitHub URL. Catelog reads the repository details, checks for an open-source license and a README, and looks for a catelog.toml in the root.",
   },
   {
     title: "Agent profile",
     sub: "Check what we found and fill in the rest. Anything from your catelog.toml is already filled in.",
-    railTitle: "Describe your agent",
-    rail: "Pick up to 3 categories so people can find it, and say how it runs. You can edit every field, including the ones from catelog.toml.",
   },
   {
     title: "Screenshots and demo",
     sub: "Show people what your agent does. Add up to 5 screenshots and 1 demo video.",
-    railTitle: "Add visuals",
-    rail: "Optional, but agents with screenshots and a short demo get far more installs. Videos are embedded right on your listing page.",
+  },
+  {
+    title: "Legal notice",
+    sub: "Read the notice to the end, then type CONFIRM to accept it.",
   },
 ] as const;
 
@@ -96,7 +97,7 @@ function DocsButton({ className }: { className?: string }) {
   return (
     <Link
       href="/docs"
-      className={`inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-muted cursor-pointer ${className ?? ""}`}
+      className={`inline-flex items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-xs font-medium text-background shadow-2xs transition-colors hover:bg-foreground/90 cursor-pointer ${className ?? ""}`}
     >
       <BookOpen className="size-3.5" />
       Read docs
@@ -107,7 +108,7 @@ function DocsButton({ className }: { className?: string }) {
 type Tone = "good" | "warn" | "bad" | "neutral" | "accent";
 
 function StatusIcon({ tone }: { tone: Tone }) {
-  if (tone === "good") return <CircleCheck className="size-4 text-violet-600 dark:text-violet-400" />;
+  if (tone === "good") return <CircleCheck className="size-4 text-foreground" />;
   if (tone === "bad") return <CircleX className="size-4 text-red-600 dark:text-red-400" />;
   if (tone === "warn") return <AlertTriangle className="size-4 text-foreground" />;
   return <span className="size-4 rounded-full border border-dashed border-muted-foreground/60" />;
@@ -142,8 +143,8 @@ function CheckRow({
 
 function Pill({ tone = "neutral", children }: { tone?: Tone; children: React.ReactNode }) {
   const cls = {
-    good: "border-violet-500/30 bg-violet-500/15 text-foreground",
-    accent: "border-violet-500/30 bg-violet-500/15 text-foreground",
+    good: "border-border bg-muted text-foreground",
+    accent: "border-border bg-muted text-foreground",
     warn: "border-border bg-zinc-200 text-foreground dark:bg-zinc-700",
     bad: "border-red-500/30 bg-red-500/15 text-foreground",
     neutral: "border-border bg-muted text-foreground",
@@ -383,6 +384,9 @@ export function RegisterOpenSourceDialog({
   const [assets, setAssets] = useState<AssetsDraft>(EMPTY_ASSETS);
   const assetsRef = useRef(assets);
   assetsRef.current = assets;
+  const [agreement, setAgreement] = useState<AgreementDraft>(EMPTY_AGREEMENT);
+  const [submitting, setSubmitting] = useState(false);
+  const registerOpenSource = useMutation(api.agents.registerOpenSource);
 
   const reset = useCallback(() => {
     abortRef.current?.abort();
@@ -396,6 +400,7 @@ export function RegisterOpenSourceDialog({
     setProfile(null);
     revokeAssets(assetsRef.current);
     setAssets(EMPTY_ASSETS);
+    setAgreement(EMPTY_AGREEMENT);
   }, []);
 
   useEffect(() => {
@@ -458,18 +463,51 @@ export function RegisterOpenSourceDialog({
   const scanning = phase === "scanning";
   const problem = profile ? profileProblem(profile) : null;
   const unfinished = [...assets.images, ...(assets.video ? [assets.video] : [])].some((a) => a.status !== "ready");
-  const canContinue = step === 0 ? repoOk : step === 1 ? !problem : !unfinished;
+  const canContinue = step === 0 ? repoOk : step === 1 ? !problem : step === 2 ? !unfinished : agreementOk(agreement);
+
+  const submit = async () => {
+    if (!scan || !profile || submitting || !agreementOk(agreement)) return;
+    setSubmitting(true);
+    try {
+      await registerOpenSource({
+        name: profile.name,
+        tagline: profile.tagline,
+        repoUrl: scan.repo.url,
+        repoFullName: scan.repo.fullName,
+        license: scan.repo.license?.spdx ?? undefined,
+        defaultBranch: scan.repo.defaultBranch,
+        version: scan.latestRelease?.tag,
+        categories: profile.categories,
+        runtime: profile.runtime,
+        installCommand: profile.installCommand || undefined,
+        setupGuide: profile.setupGuide || undefined,
+        models: profile.models,
+        frameworks: profile.frameworks,
+        env: profile.env,
+        screenshots: assets.images.flatMap((a) => (a.publicUrl ? [a.publicUrl] : [])),
+        videoUrl: assets.video?.publicUrl || undefined,
+      });
+      toast.success(`${profile.name} is now listed.`);
+      onOpenChange(false);
+    } catch (e) {
+      toast.error(
+        e instanceof Error ? e.message.replace(/^[\s\S]*Uncaught Error:\s*/, "").split("\n")[0] : "Couldn't save the agent.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const goNext = () => {
     if (step === 0 && scan) {
       // Pre-fill once per repository; going back and forth keeps the dev's edits.
       setProfile((p) => p ?? draftFromScan(scan));
     }
-    if (step < 2) {
+    if (step < 3) {
       setStep(step + 1);
       setMaxStep((m) => Math.max(m, step + 1));
     } else {
-      toast.info("The Agreement step is coming next.");
+      void submit();
     }
   };
 
@@ -484,14 +522,11 @@ export function RegisterOpenSourceDialog({
           Submit a public GitHub repository so people can discover your self-hosted agent.
         </DialogDescription>
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[300px_1fr]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[300px_minmax(0,1fr)]">
           {/* Left rail */}
           <aside className="hidden min-h-0 flex-col border-r border-border bg-muted/40 p-6 md:flex">
             <div>
               <h2 className="text-lg font-semibold tracking-tight text-foreground">Register agent</h2>
-              <p className="mt-1 text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">
-                List your open-source, self-hosted agent in Catelog.
-              </p>
             </div>
 
             <ol className="mt-6 space-y-1">
@@ -557,15 +592,8 @@ export function RegisterOpenSourceDialog({
                   </ul>
                 </div>
               ) : (
-                <div className="space-y-3">
-                  <h3 className="text-sm font-semibold text-foreground">{STEP_COPY[step].railTitle}</h3>
-                  <p className="text-xs leading-relaxed text-zinc-800 dark:text-zinc-200">{STEP_COPY[step].rail}</p>
-                  {step === 0 && (
-                    <p className="text-xs leading-relaxed text-zinc-800 dark:text-zinc-200">
-                      Anyone can submit a public repository. Agents with a valid manifest earn the{" "}
-                      <span className="font-semibold text-foreground">Manifest Valid</span> badge.
-                    </p>
-                  )}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-sm font-medium text-foreground">How to register?</span>
                   <DocsButton />
                 </div>
               )}
@@ -585,7 +613,7 @@ export function RegisterOpenSourceDialog({
           </aside>
 
           {/* Right content */}
-          <section className="flex min-h-0 flex-col">
+          <section className="flex min-h-0 min-w-0 flex-col">
             <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-8 py-5">
               <div>
                 <h2 className="text-xl font-semibold tracking-tight text-foreground">{STEP_COPY[step].title}</h2>
@@ -606,6 +634,7 @@ export function RegisterOpenSourceDialog({
             <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
               {step === 1 && profile && scan && <ProfileStep draft={profile} onChange={setProfile} scan={scan} />}
               {step === 2 && <AssetsStep assets={assets} setAssets={setAssets} />}
+              {step === 3 && <AgreementStep value={agreement} onChange={setAgreement} />}
               {step === 0 && phase !== "done" && (
                 <div className="space-y-6">
                   <div className="space-y-2">
@@ -671,11 +700,6 @@ export function RegisterOpenSourceDialog({
                       ))}
                     </ul>
                   </div>
-
-                  <p className="text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">
-                    Catelog reads public repository details and the declared manifest only. It doesn&apos;t scan or run
-                    your code.
-                  </p>
                 </div>
               )}
 
@@ -711,12 +735,12 @@ export function RegisterOpenSourceDialog({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={!canContinue}
+                  disabled={!canContinue || submitting}
                   onClick={goNext}
                   className="cursor-pointer gap-1.5"
                 >
-                  Continue
-                  <ArrowRight className="size-3.5" />
+                  {step === 3 ? (submitting ? "Saving…" : "Accept and submit") : "Continue"}
+                  {submitting ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowRight className="size-3.5" />}
                 </Button>
               </div>
             </footer>

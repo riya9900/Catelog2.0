@@ -126,6 +126,19 @@ export const getBySlug = query({
       description: agent.description,
       logoUrl: agent.logoUrl,
       status: agent.status,
+      selfHosted: agent.selfHosted ?? false,
+      openSource: agent.openSource
+        ? {
+            repoUrl: agent.openSource.repoUrl,
+            repoFullName: agent.openSource.repoFullName,
+            license: agent.openSource.license,
+            runtime: agent.openSource.runtime,
+            frameworks: agent.openSource.frameworks,
+            installCommand: agent.openSource.installCommand,
+            setupGuide: agent.openSource.setupGuide,
+            env: agent.openSource.env,
+          }
+        : null,
       version: agent.version,
       tags: agent.tags,
       keyCapabilities: agent.keyCapabilities ?? [],

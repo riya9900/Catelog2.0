@@ -1,5 +1,6 @@
 "use client";
 
+import { AgentLogo } from "../agent-logo";
 import React from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
@@ -425,18 +426,7 @@ function RunBody({
     <>
       <SheetHeader className="border-b border-border">
         <div className="flex items-center gap-2.5 pr-8">
-          {run.agent.logoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={run.agent.logoUrl}
-              alt=""
-              className="size-8 shrink-0 rounded-lg object-cover"
-            />
-          ) : (
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-sm font-semibold">
-              {run.agent.name.slice(0, 1).toUpperCase()}
-            </span>
-          )}
+          <AgentLogo name={run.agent.name} logoUrl={run.agent.logoUrl} className="size-8" animated={false} />
           <SheetTitle className="min-w-0 flex-1 truncate text-lg">
             {run.agent.name}
           </SheetTitle>

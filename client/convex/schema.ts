@@ -89,6 +89,24 @@ export default defineSchema({
     manifestAgentId: v.optional(v.string()),
     /** Set for agents built in a low/no-code platform: the marketplace POSTs the webhook directly with X-Marketplace-Key. */
     platform: v.optional(v.literal("n8n")),
+    /** True for open-source agents people install and run themselves. Catelog lists them but never hosts or runs them. */
+    selfHosted: v.optional(v.boolean()),
+    /** Repository and setup details for self-hosted listings. */
+    openSource: v.optional(
+      v.object({
+        repoUrl: v.string(),
+        repoFullName: v.string(),
+        license: v.optional(v.string()),
+        defaultBranch: v.optional(v.string()),
+        runtime: v.array(v.string()),
+        installCommand: v.optional(v.string()),
+        setupGuide: v.optional(v.string()),
+        frameworks: v.array(v.string()),
+        env: v.array(v.string()),
+        screenshots: v.array(v.string()),
+        videoUrl: v.optional(v.string()),
+      }),
+    ),
     status: v.union(
       v.literal("active"),
       v.literal("paused"),

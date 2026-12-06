@@ -6,6 +6,7 @@ import { priceSummary, type PlanMicros } from "../src/lib/agent-display";
 import { sameVersion, SAME_VERSION_MESSAGE } from "../src/lib/agent-version";
 import { cleanCapabilities } from "../src/lib/agent-capabilities";
 import { validateDescription } from "../src/lib/agent-description";
+import { AGENT_CATEGORIES, ENV_NAME_RE, RUNTIMES } from "../src/lib/catelog-manifest";
 import {
   resolvePricing,
   validatePlan,
@@ -133,6 +134,8 @@ function planToMicros(plan: PricingPlan) {
 
 function cleanLogoUrl(url: string | undefined) {
   if (!url) return undefined;
+  // Mascot logos are stored as `mascot:<shape>.<face>.<color>` and rendered client-side.
+  if (/^mascot:[a-z-]{2,20}\.[a-z-]{2,20}\.[a-z-]{2,20}$/.test(url)) return url;
   if (!/^https:\/\/[^\s]+\.png$/i.test(url) || url.length > 300) {
     throw new Error("Invalid logo URL.");
   }
@@ -237,6 +240,112 @@ export const register = mutation({
       args.tags.map((tagId) => ctx.db.insert("agent_tags", { agentId, tagId })),
     );
 
+    return { agentId, slug, name };
+  },
+});
+
+const OS_CATEGORIES = new Set(AGENT_CATEGORIES.map((c) => c.id as string));
+const OS_RUNTIMES = new Set<string>(RUNTIMES);
+const REPO_URL_RE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/i;
+const MEDIA_URL_RE = /^https:\/\/[^\s]+\.(png|jpe?g|webp|mp4|webm)$/i;
+const SELF_HOSTED_TAGS = ["self-hosted", "open-source"] as const;
+
+const cleanList = (items: string[], max: number, maxLen: number) =>
+  [...new Set(items.map((s) => s.trim()).filter(Boolean))].slice(0, max).map((s) => s.slice(0, maxLen));
+
+/**
+ * Saves an open-source, self-hosted listing. Free by design: no base URL to call, no schemas, no pricing.
+ * The repository URL is the unique key. Tags are the creator's categories plus "self-hosted" and "open-source".
+ */
+export const registerOpenSource = mutation({
+  args: {
+    name: v.string(),
+    tagline: v.string(),
+    repoUrl: v.string(),
+    repoFullName: v.string(),
+    license: v.optional(v.string()),
+    defaultBranch: v.optional(v.string()),
+    version: v.optional(v.string()),
+    categories: v.array(v.string()),
+    runtime: v.array(v.string()),
+    installCommand: v.optional(v.string()),
+    setupGuide: v.optional(v.string()),
+    models: v.array(v.string()),
+    frameworks: v.array(v.string()),
+    env: v.array(v.string()),
+    screenshots: v.array(v.string()),
+    videoUrl: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Please sign in to register an agent.");
+
+    const name = args.name.trim().slice(0, 60);
+    if (!name) throw new Error("Agent name is required.");
+    const tagline = args.tagline.trim().slice(0, 140);
+    if (tagline.length < 10) throw new Error("Write a tagline of at least 10 characters.");
+
+    const categories = [...new Set(args.categories)];
+    if (categories.length < 1 || categories.length > 3 || !categories.every((c) => OS_CATEGORIES.has(c))) {
+      throw new Error("Pick 1 to 3 categories.");
+    }
+    if (args.runtime.length < 1 || !args.runtime.every((r) => OS_RUNTIMES.has(r))) {
+      throw new Error("Choose at least one runtime type.");
+    }
+    if (args.env.some((e) => !ENV_NAME_RE.test(e))) throw new Error("Environment variable names must be UPPER_SNAKE_CASE.");
+
+    if (!REPO_URL_RE.test(args.repoUrl.trim())) throw new Error("Use a public GitHub repository URL.");
+    const repoUrl = args.repoUrl.trim().replace(/\.git$/i, "").toLowerCase();
+
+    if (args.screenshots.length > 5 || args.screenshots.some((u) => !MEDIA_URL_RE.test(u) || u.length > 400)) {
+      throw new Error("Invalid screenshots.");
+    }
+    if (args.videoUrl && (!MEDIA_URL_RE.test(args.videoUrl) || args.videoUrl.length > 400)) throw new Error("Invalid demo video.");
+
+    const dupe = await ctx.db.query("agents").withIndex("by_baseUrl", (q) => q.eq("baseUrl", repoUrl)).first();
+    if (dupe) throw new Error("This repository is already listed.");
+    await assertNameFree(ctx, name);
+
+    const now = Date.now();
+    const slug = await uniqueSlug(ctx, name);
+    const tags = [...categories, ...SELF_HOSTED_TAGS];
+
+    const agentId = await ctx.db.insert("agents", {
+      ownerId: identity.subject,
+      slug,
+      name,
+      nameKey: nameKeyOf(name),
+      description: tagline,
+      baseUrl: repoUrl,
+      version: (args.version ?? "").trim().slice(0, 40) || "latest",
+      selfHosted: true,
+      openSource: {
+        repoUrl,
+        repoFullName: args.repoFullName.trim().slice(0, 140),
+        license: args.license?.trim().slice(0, 40) || undefined,
+        defaultBranch: args.defaultBranch?.trim().slice(0, 100) || undefined,
+        runtime: args.runtime,
+        installCommand: args.installCommand?.trim().slice(0, 200) || undefined,
+        setupGuide: args.setupGuide?.trim().slice(0, 2000) || undefined,
+        frameworks: cleanList(args.frameworks, 15, 60),
+        env: cleanList(args.env, 30, 80),
+        screenshots: args.screenshots,
+        videoUrl: args.videoUrl || undefined,
+      },
+      status: "active",
+      tags,
+      models: cleanList(args.models, 15, 60).map((id) => ({ id })),
+      inputSchemaJson: "{}",
+      outputSchemaJson: "{}",
+      verification: { verifiedAt: now, latencyMs: 0 },
+      contractAcceptedAt: now,
+      ratingAvg: 0,
+      ratingCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await Promise.all(tags.map((tagId) => ctx.db.insert("agent_tags", { agentId, tagId })));
     return { agentId, slug, name };
   },
 });

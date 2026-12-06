@@ -1,5 +1,6 @@
 "use client";
 
+import { AgentLogo as SharedAgentLogo } from "../agent-logo";
 import Link from "next/link";
 import { useQuery } from "convex/react";
 import { Activity } from "lucide-react";
@@ -26,18 +27,7 @@ export function useSidebarRuns() {
 }
 
 function AgentLogo({ run }: { run: RecentRun }) {
-  return run.logoUrl ? (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={run.logoUrl}
-      alt=""
-      className="size-5 shrink-0 rounded-md object-cover"
-    />
-  ) : (
-    <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-neutral-200 text-[10px] font-semibold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
-      {run.agentName.slice(0, 1).toUpperCase()}
-    </span>
-  );
+  return <SharedAgentLogo name={run.agentName} logoUrl={run.logoUrl} className="size-5 rounded-md text-[10px]" animated={false} />;
 }
 
 /** Pulsing activity icon at the right end of "Recent Runs" while any agent runs. */

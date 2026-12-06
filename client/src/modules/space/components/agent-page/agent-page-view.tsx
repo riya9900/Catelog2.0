@@ -1,11 +1,14 @@
+import { AgentLogo } from "../agent-logo";
 import React from "react";
 import {
   Activity,
   AlertTriangle,
   ArrowLeftRight,
   Check,
+  BookOpen,
   MessageSquare,
   Sparkles,
+  Terminal,
 } from "lucide-react";
 import {
   Tooltip,
@@ -39,6 +42,12 @@ import { AgentVersionInfo } from "./agent-version-info";
 import { AgentHistoryGate } from "./agent-history";
 import { AgentActivity } from "./agent-activity";
 import { AgentReviews } from "./agent-reviews";
+import {
+  InstructionsSection,
+  ReadmeSection,
+  RepoStats,
+  VisitButton,
+} from "./self-hosted-sections";
 
 export type AgentPageData = NonNullable<
   FunctionReturnType<typeof api.agentPage.getBySlug>
@@ -148,6 +157,8 @@ function Fields({ title, json }: { title: string; json: string }) {
 }
 
 export function AgentPageView({ agent }: { agent: AgentPageData }) {
+  // Self-hosted open-source listings are never run on Catelog: no run button, price or run metrics.
+  const os = agent.selfHosted ? agent.openSource : null;
   const modelIcons = uniqueModelIcons(agent.models).map((icon) => ({
     ...icon,
     ids: agent.models
@@ -163,29 +174,26 @@ export function AgentPageView({ agent }: { agent: AgentPageData }) {
         {/* Identity */}
         <header className="-mt-10 relative">
           <div className="flex items-end justify-between gap-4">
-            {agent.logoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={agent.logoUrl}
-                alt={agent.name}
-                className="size-20 rounded-2xl border-4 border-background bg-background object-cover"
-              />
-            ) : (
-              <span className="size-20 rounded-2xl border-4 border-background bg-muted flex items-center justify-center text-2xl font-semibold text-muted-foreground">
-                {initial(agent.name)}
-              </span>
-            )}
+            <AgentLogo
+              name={agent.name}
+              logoUrl={agent.logoUrl}
+              className={`size-20 text-2xl ${agent.logoUrl?.startsWith("mascot:") ? "" : "rounded-2xl border-4 border-background"}`}
+            />
             <div className="flex items-center gap-10 pb-1 pt-1">
               <AgentRating
                 value={agent.ratingAvg}
                 reviewCount={agent.ratingCount}
                 scrollTo="agent-reviews"
               />
-              <RunAgentButton
-                agentName={agent.name}
-                agentSlug={agent.slug}
-                pricing={agent.pricing as PlanMicros | null}
-              />
+              {os ? (
+                <VisitButton url={os.repoUrl} />
+              ) : (
+                <RunAgentButton
+                  agentName={agent.name}
+                  agentSlug={agent.slug}
+                  pricing={agent.pricing as PlanMicros | null}
+                />
+              )}
             </div>
           </div>
 
@@ -235,6 +243,7 @@ export function AgentPageView({ agent }: { agent: AgentPageData }) {
                 </span>
               </>
             )}
+            {!os && (
             <Tooltip>
               <TooltipTrigger
                 aria-label="About listed models"
@@ -258,6 +267,7 @@ export function AgentPageView({ agent }: { agent: AgentPageData }) {
                 </span>
               </TooltipContent>
             </Tooltip>
+            )}
             {agent.status === "paused" && (
               <>
                 <span>·</span>
@@ -281,9 +291,13 @@ export function AgentPageView({ agent }: { agent: AgentPageData }) {
                 </span>
               ))}
             </div>
-            <span className="text-sm font-semibold text-foreground">
-              {priceSummary(agent.pricing)}
-            </span>
+            {os ? (
+              <RepoStats repo={os.repoFullName} />
+            ) : (
+              <span className="text-sm font-semibold text-foreground">
+                {priceSummary(agent.pricing)}
+              </span>
+            )}
           </div>
         </header>
 
@@ -304,6 +318,24 @@ export function AgentPageView({ agent }: { agent: AgentPageData }) {
             </Row>
           )}
 
+          {os && (
+            <>
+              <Row label="README" icon={BookOpen}>
+                <ReadmeSection repo={os.repoFullName} />
+              </Row>
+              <Row label="Setup instructions" icon={Terminal}>
+                <InstructionsSection os={os} />
+              </Row>
+              <Row id="agent-reviews" label="Reviews" icon={MessageSquare}>
+                <AgentReviews
+                  slug={agent.slug}
+                  initial={agent.reviews.map((r) => ({ ...r, userAvatar: r.userAvatar }))}
+                />
+              </Row>
+            </>
+          )}
+
+          {!os && (
           <AgentHistoryGate slug={agent.slug}>
             <Row label="Activity" icon={Activity}>
               <AgentActivity
@@ -326,6 +358,7 @@ export function AgentPageView({ agent }: { agent: AgentPageData }) {
               />
             </Row>
           </AgentHistoryGate>
+          )}
         </div>
       </div>
     </div>

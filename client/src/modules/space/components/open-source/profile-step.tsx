@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Check, FileCheck2 } from "lucide-react";
+import { Check } from "lucide-react";
 import {
   AGENT_CATEGORIES,
   ENV_NAME_RE,
@@ -20,6 +20,8 @@ export interface ProfileDraft {
   categories: string[];
   runtime: Runtime[];
   installCommand: string;
+  /** Free-text setup instructions, in the developer's own words. */
+  setupGuide: string;
   docsUrl: string;
   prerequisites: string[];
   models: string[];
@@ -37,6 +39,7 @@ export function draftFromScan(scan: ScanResult): ProfileDraft {
     categories: [],
     runtime: m?.agent.runtime ?? [],
     installCommand: m?.install.command ?? "",
+    setupGuide: "",
     docsUrl: m?.install.docs ?? "",
     prerequisites: m?.install.prerequisites ?? [],
     models: m?.stack.models ?? [],
@@ -61,13 +64,6 @@ export function profileProblem(d: ProfileDraft): string | null {
   if (d.tagline.trim().length < 10) return "Write a tagline of at least 10 characters.";
   if (d.categories.length < 1) return "Pick 1 to 3 categories.";
   if (d.runtime.length < 1) return "Choose at least one runtime type.";
-  if (d.docsUrl.trim()) {
-    try {
-      if (new URL(d.docsUrl.trim()).protocol !== "https:") throw new Error();
-    } catch {
-      return "The docs link must be an https:// URL.";
-    }
-  }
   return null;
 }
 
@@ -77,29 +73,19 @@ const inputCls =
 function Section({
   title,
   hint,
-  fromManifest,
   right,
   children,
 }: {
   title: string;
   hint: string;
-  fromManifest?: boolean;
   right?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
-    <section className="space-y-3 border-b border-border pb-6 last:border-0 last:pb-0">
+    <section className="min-w-0 space-y-3 border-b border-border pb-6 last:border-0 last:pb-0">
       <div className="flex items-start justify-between gap-3">
-        <div className="space-y-0.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-            {fromManifest && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/15 px-2 py-0.5 text-[11px] font-medium text-foreground">
-                <FileCheck2 className="size-3" />
-                From catelog.toml
-              </span>
-            )}
-          </div>
+        <div className="min-w-0 space-y-0.5">
+          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
           <p className="text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">{hint}</p>
         </div>
         {right}
@@ -128,11 +114,11 @@ function Chip({
       onClick={onClick}
       className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium text-foreground transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
         selected
-          ? "border-violet-500 bg-violet-500/20"
-          : "border-border bg-card hover:border-violet-500/50 hover:bg-violet-500/10"
+          ? "border-foreground bg-muted"
+          : "border-border bg-card hover:border-foreground/40 hover:bg-muted"
       }`}
     >
-      {selected && <Check className="size-3 text-violet-600 dark:text-violet-400" strokeWidth={3} />}
+      {selected && <Check className="size-3 text-foreground" strokeWidth={3} />}
       {children}
     </button>
   );
@@ -149,10 +135,9 @@ export function ProfileStep({
 }) {
   const set = <K extends keyof ProfileDraft>(k: K, v: ProfileDraft[K]) => onChange({ ...draft, [k]: v });
   const full = draft.categories.length >= MAX_CATEGORIES;
-  const from = draft.fromManifest;
 
   return (
-    <div className="space-y-6 pb-2">
+    <div className="min-w-0 space-y-6 pb-2">
       <Section
         title="Your README"
         hint="This is the description on your listing page. It's read straight from GitHub, so edit it there and scan again."
@@ -171,7 +156,7 @@ export function ProfileStep({
         )}
       </Section>
 
-      <Section title="Name and tagline" hint="How your agent appears in search results." fromManifest={from.name}>
+      <Section title="Name and tagline" hint="How your agent appears in search results.">
         <div className="space-y-3">
           <div className="relative">
             <input
@@ -204,7 +189,7 @@ export function ProfileStep({
         title="Categories"
         hint={`What it's for. Choose up to ${MAX_CATEGORIES}; people use these to find your agent.`}
         right={
-          <span className="shrink-0 rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-foreground">
+          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold tabular-nums text-foreground">
             {draft.categories.length}/{MAX_CATEGORIES}
           </span>
         }
@@ -228,7 +213,7 @@ export function ProfileStep({
         </div>
       </Section>
 
-      <Section title="Runtime type" hint="How people run it. Pick every one that applies." fromManifest={from.runtime}>
+      <Section title="Runtime type" hint="How people run it. Pick every one that applies.">
         <div className="flex flex-wrap gap-2">
           {RUNTIMES.map((r) => {
             const selected = draft.runtime.includes(r);
@@ -245,38 +230,33 @@ export function ProfileStep({
         </div>
       </Section>
 
-      <Section
-        title="Installation"
-        hint="Optional. The quickest way to get it running, and anything it needs first."
-        fromManifest={from.install}
-      >
+      <Section title="Installation" hint="Optional. Explain in clear words how someone sets it up and runs it.">
         <div className="space-y-3">
           <input
             value={draft.installCommand}
             onChange={(e) => set("installCommand", e.target.value.slice(0, 200))}
-            placeholder="docker compose up"
+            placeholder="Quick start command, e.g. docker compose up"
             aria-label="Install command"
             spellCheck={false}
             className={`${inputCls} font-mono`}
           />
-          <input
-            value={draft.docsUrl}
-            onChange={(e) => set("docsUrl", e.target.value.slice(0, 300))}
-            placeholder="https://github.com/owner/repo#readme"
-            aria-label="Docs link"
-            spellCheck={false}
-            className={inputCls}
-          />
-          <TagInput
-            value={draft.prerequisites}
-            onChange={(v) => set("prerequisites", v)}
-            placeholder="Prerequisites, e.g. Docker 24+ (press Enter)"
-            max={10}
-          />
+          <div className="relative">
+            <textarea
+              value={draft.setupGuide}
+              onChange={(e) => set("setupGuide", e.target.value.slice(0, 2000))}
+              placeholder={"Write the steps in plain words, for example:\n1. Clone the repository\n2. Copy .env.example to .env and add your keys\n3. Run docker compose up"}
+              aria-label="Setup instructions"
+              rows={6}
+              className="w-full resize-y rounded-lg border border-zinc-300 bg-background px-3 py-2.5 text-sm leading-relaxed text-foreground shadow-2xs outline-none transition-all placeholder:text-zinc-500 focus:border-foreground focus:ring-2 focus:ring-foreground/10 dark:border-zinc-700 dark:placeholder:text-zinc-400"
+            />
+            <span className="pointer-events-none absolute bottom-2 right-3 bg-background text-[11px] font-medium tabular-nums text-zinc-700 dark:text-zinc-300">
+              {draft.setupGuide.length}/2000
+            </span>
+          </div>
         </div>
       </Section>
 
-      <Section title="Models and frameworks" hint="Optional. What it runs on." fromManifest={from.stack}>
+      <Section title="Models and frameworks" hint="Optional. What it runs on.">
         <div className="space-y-3">
           <TagInput
             value={draft.models}
@@ -296,7 +276,6 @@ export function ProfileStep({
       <Section
         title="Environment variables"
         hint="Optional. Names only, like OPENAI_API_KEY. Never enter the values."
-        fromManifest={from.env}
       >
         <TagInput
           value={draft.env}

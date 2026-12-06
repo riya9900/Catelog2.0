@@ -42,25 +42,25 @@ export function revokeAssets(a: AssetsDraft) {
 
 const fmtSize = (bytes: number) => (bytes >= MB ? `${(bytes / MB).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
-/** Three stacked cards in purple shades, with a plus on the front one. */
+/** Three stacked cards in neutral shades, with a plus on the front one. */
 function Illustration() {
   return (
     <div className="relative mx-auto h-28 w-40" aria-hidden>
-      <div className="absolute left-2 top-5 h-20 w-16 -rotate-6 rounded-xl bg-gradient-to-br from-violet-200 to-violet-300 shadow-md dark:from-violet-900 dark:to-violet-800">
+      <div className="absolute left-2 top-5 h-20 w-16 -rotate-6 rounded-xl bg-gradient-to-br from-zinc-200 to-zinc-300 shadow-md dark:from-zinc-900 dark:to-zinc-800">
         <div className="mx-auto mt-5 w-9 space-y-1.5">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="h-0.5 rounded-full bg-white/70" />
           ))}
         </div>
       </div>
-      <div className="absolute right-2 top-5 h-20 w-16 rotate-6 rounded-xl bg-gradient-to-br from-fuchsia-200 to-violet-300 shadow-md dark:from-fuchsia-900 dark:to-violet-800">
+      <div className="absolute right-2 top-5 h-20 w-16 rotate-6 rounded-xl bg-gradient-to-br from-zinc-200 to-zinc-300 shadow-md dark:from-zinc-900 dark:to-zinc-800">
         <div className="mx-auto mt-5 w-9 space-y-1.5">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="h-0.5 rounded-full bg-white/70" />
           ))}
         </div>
       </div>
-      <div className="absolute left-1/2 top-0 flex h-24 w-[72px] -translate-x-1/2 items-center justify-center rounded-xl bg-gradient-to-br from-violet-400 to-violet-600 shadow-xl">
+      <div className="absolute left-1/2 top-0 flex h-24 w-[72px] -translate-x-1/2 items-center justify-center rounded-xl bg-gradient-to-br from-zinc-400 to-zinc-600 shadow-xl">
         <svg viewBox="0 0 32 32" className="size-9 text-white" fill="none" stroke="currentColor" strokeWidth="1.6">
           <circle cx="16" cy="16" r="12" />
           <path d="M16 10v12M10 16h12" strokeLinecap="round" />
@@ -89,7 +89,7 @@ function Row({ asset, onRemove, onRetry }: { asset: AssetFile; onRemove: () => v
         {asset.status === "uploading" ? (
           <div className="mt-1.5 flex items-center gap-2">
             <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-border">
-              <div className="h-full rounded-full bg-violet-500 transition-all" style={{ width: `${asset.progress}%` }} />
+              <div className="h-full rounded-full bg-foreground transition-all" style={{ width: `${asset.progress}%` }} />
             </div>
             <span className="w-9 text-right text-[11px] font-medium tabular-nums text-foreground">{asset.progress}%</span>
           </div>
@@ -97,11 +97,11 @@ function Row({ asset, onRemove, onRetry }: { asset: AssetFile; onRemove: () => v
           <p className="text-xs font-medium text-red-600 dark:text-red-400">{asset.error ?? "Upload failed."}</p>
         ) : (
           <p className="text-xs text-zinc-700 dark:text-zinc-300">
-            {fmtSize(asset.file.size)} · <span className="font-medium text-violet-700 dark:text-violet-300">Uploaded</span>
+            {fmtSize(asset.file.size)} · <span className="font-medium text-foreground">Uploaded</span>
           </p>
         )}
       </div>
-      <span className="rounded-full border border-violet-500/30 bg-violet-500/15 px-2 py-0.5 text-[11px] font-medium text-foreground">
+      <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
         {asset.kind === "image" ? "Screenshot" : "Demo video"}
       </span>
       {asset.status === "error" && (
@@ -240,7 +240,7 @@ export function AssetsStep({ assets, setAssets }: { assets: AssetsDraft; setAsse
           addFiles(e.dataTransfer.files);
         }}
         className={`rounded-2xl border border-dashed px-6 py-8 text-center transition-colors ${
-          dragging ? "border-violet-500 bg-violet-500/10" : "border-zinc-400 bg-card dark:border-zinc-600"
+          dragging ? "border-foreground bg-muted" : "border-zinc-400 bg-card dark:border-zinc-600"
         }`}
       >
         <Illustration />
@@ -248,7 +248,7 @@ export function AssetsStep({ assets, setAssets }: { assets: AssetsDraft; setAsse
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="mt-1 cursor-pointer text-sm font-medium text-violet-700 underline underline-offset-4 hover:text-violet-900 dark:text-violet-300 dark:hover:text-violet-100"
+          className="mt-1 cursor-pointer text-sm font-medium text-foreground underline underline-offset-4 hover:text-foreground/70"
         >
           Or choose a file
         </button>
@@ -281,7 +281,7 @@ export function AssetsStep({ assets, setAssets }: { assets: AssetsDraft; setAsse
         ].map(([label, n, max]) => (
           <span
             key={label}
-            className="rounded-full border border-violet-500/30 bg-violet-500/15 px-2.5 py-0.5 text-xs font-medium tabular-nums text-foreground"
+            className="rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs font-medium tabular-nums text-foreground"
           >
             {label} {n}/{max}
           </span>

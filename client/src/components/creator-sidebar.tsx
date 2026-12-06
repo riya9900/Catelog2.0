@@ -43,7 +43,7 @@ const NAV_TOP: { href: string; label: string; icon: IconC; exact?: boolean }[] =
 
 const LAUNCH_LINKS: { href?: string; label: string }[] = [
   { href: "/space/creator/my-agents", label: "My agents" },
-  { label: "Skills" }, // placeholder: no page yet
+  { href: "/space/creator/skills", label: "Skills" },
 ];
 
 const NAV_BOTTOM: { href: string; label: string; icon: IconC }[] = [

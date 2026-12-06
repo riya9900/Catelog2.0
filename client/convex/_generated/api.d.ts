@@ -29,6 +29,7 @@ import type * as razorpay from "../razorpay.js";
 import type * as revenue from "../revenue.js";
 import type * as reviews from "../reviews.js";
 import type * as runs from "../runs.js";
+import type * as skills from "../skills.js";
 import type * as temporal from "../temporal.js";
 import type * as transactions from "../transactions.js";
 import type * as wallet from "../wallet.js";
@@ -61,6 +62,7 @@ declare const fullApi: ApiFromModules<{
   revenue: typeof revenue;
   reviews: typeof reviews;
   runs: typeof runs;
+  skills: typeof skills;
   temporal: typeof temporal;
   transactions: typeof transactions;
   wallet: typeof wallet;

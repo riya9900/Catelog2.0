@@ -160,6 +160,69 @@ export default defineSchema({
     // Daily archive cleanup: archived agents older than the grace period
     .index("by_status_updated", ["status", "updatedAt"]),
 
+  // ─── Skills (SKILL.md packages) ────────────────────────────────────
+  // Separate from agents: skills are free listings that Catelog never runs or hosts. A skill goes live the moment
+  // it is published and stays "under_review" for 48 hours while Catelog checks it, then becomes "published".
+  skills: defineTable({
+    ownerId: v.string(),
+    slug: v.string(),
+    /** `name` from the SKILL.md frontmatter (lowercase-hyphen identifier). */
+    name: v.string(),
+    description: v.string(),
+    /** One of SKILL_CATEGORIES (1 to 3). The first is the primary category. */
+    categories: v.array(v.string()),
+    license: v.string(),
+    version: v.optional(v.string()),
+    source: v.union(
+      v.object({
+        type: v.literal("github"),
+        repoUrl: v.string(),
+        repoFullName: v.string(),
+        branch: v.string(),
+        /** Folder that holds SKILL.md ("" = repository root). */
+        path: v.string(),
+        commitSha: v.optional(v.string()),
+      }),
+      v.object({
+        type: v.literal("zip"),
+        fileName: v.string(),
+        packageUrl: v.optional(v.string()),
+        /** Folder that holds SKILL.md inside the archive. */
+        path: v.string(),
+      }),
+    ),
+    /** Lowercase "owner/repo:path" so the same skill can't be listed twice. Empty for ZIP uploads. */
+    sourceKey: v.string(),
+    /** SKILL.md as submitted (capped). */
+    skillMd: v.string(),
+    compatibility: v.optional(v.string()),
+    allowedTools: v.optional(v.string()),
+    fileCount: v.number(),
+    sizeBytes: v.number(),
+    /** Results of the automatic checks at submit time. */
+    checks: v.array(
+      v.object({
+        id: v.string(),
+        label: v.string(),
+        level: v.union(v.literal("pass"), v.literal("warn"), v.literal("fail")),
+        message: v.string(),
+      }),
+    ),
+    /** Outline colour of the SKILL.md logo (one of SKILL_LOGO_COLORS). */
+    logoColor: v.string(),
+    status: v.union(v.literal("under_review"), v.literal("published"), v.literal("removed")),
+    /** When the 48-hour review window closes. */
+    reviewEndsAt: v.number(),
+    legalAcceptedAt: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_owner", ["ownerId", "createdAt"])
+    .index("by_slug", ["slug"])
+    .index("by_sourceKey", ["sourceKey"])
+    // Hourly job promotes skills whose review window has passed
+    .index("by_status_reviewEndsAt", ["status", "reviewEndsAt"]),
+
   // Version history: one row per published version (the newest row is the current version).
   // Written by agents.reRegister; older agents get their first row backfilled on their first re-register.
   agent_versions: defineTable({

@@ -608,6 +608,7 @@ export const listMarketplace = query({
           name: a.name,
           description: a.description,
           logoUrl: a.logoUrl ?? null,
+          selfHosted: !!a.selfHosted,
           tags: a.tags,
           models: a.models,
           ratingAvg: a.ratingAvg ?? 0,

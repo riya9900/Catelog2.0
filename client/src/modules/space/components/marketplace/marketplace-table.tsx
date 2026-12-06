@@ -22,7 +22,7 @@ import {
   type PaginationState,
   type SortingState,
 } from "@tanstack/react-table";
-import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, SearchX, Star, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, SearchX, Star, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -39,7 +39,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
   STRIPED_ROWS,
 } from "@/components/ui/table";
-import { tagById } from "@/lib/agent-tags";
+import { AGENT_TAGS, tagById } from "@/lib/agent-tags";
 import { api } from "../../../../../convex/_generated/api";
 import { AgentLogo } from "../agent-logo";
 import { ModelLogos } from "../agent-card";
@@ -98,11 +98,17 @@ const columns = helper.columns([
     header: "Models",
     enableSorting: false,
     enableColumnFilter: false,
-    cell: ({ getValue }) => (
-      <div className="flex justify-center">
-        <ModelLogos models={getValue()} />
-      </div>
-    ),
+    cell: ({ getValue, row }) =>
+      row.original.selfHosted ? (
+        // Self-hosted agents bring their own models, so there is nothing to show here
+        <span title="Not applicable" className="cursor-default text-xs text-muted-foreground">
+          N/A
+        </span>
+      ) : (
+        <div className="flex justify-center">
+          <ModelLogos models={getValue()} />
+        </div>
+      ),
   }),
   helper.accessor("ratingAvg", {
     id: "ratingAvg",
@@ -138,18 +144,6 @@ const columns = helper.columns([
       ) : (
         <span className="text-xs text-muted-foreground">-</span>
       ),
-  }),
-  helper.display({
-    id: "actions",
-    header: () => <span className="sr-only">Open</span>,
-    cell: ({ row }) => (
-      <Link
-        href={`/space/marketplace/${row.original.slug}`}
-        className="inline-flex h-7 items-center gap-1 rounded-md border border-neutral-400 bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-      >
-        View <ArrowRight className="size-3" />
-      </Link>
-    ),
   }),
 ]);
 
@@ -219,8 +213,23 @@ function pageWindow(current: number, total: number): (number | "gap-a" | "gap-b"
 
 // ─── the grid ────────────────────────────────────────────────────────────────────────────────────────────────
 
+type Kind = "all" | "agents" | "hosted" | "skill";
+const KINDS: { id: Kind; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "agents", label: "Agents" },
+  { id: "hosted", label: "Self Hosted" },
+  { id: "skill", label: "Skill" },
+];
+
 export function MarketplaceTable() {
-  const rows = useQuery(api.agents.listMarketplace);
+  const router = useRouter();
+  const allRows = useQuery(api.agents.listMarketplace);
+  // "All" by default: everything is listed. Skills get their own listing later.
+  const [kind, setKind] = useState<Kind>("all");
+  const rows = useMemo(
+    () => (allRows === undefined ? undefined : kind === "agents" ? allRows.filter((r) => !r.selfHosted) : kind === "hosted" ? allRows.filter((r) => r.selfHosted) : kind === "skill" ? [] : allRows),
+    [allRows, kind],
+  );
   const searchParams = useSearchParams();
   const [initialState] = useState(() => stateFromUrl(new URLSearchParams(searchParams.toString())));
 
@@ -238,13 +247,6 @@ export function MarketplaceTable() {
     () => ({}),
   );
 
-  // tags that exist in the data, most used first, for the filter chips
-  const topTags = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const r of rows ?? EMPTY) for (const t of r.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
-    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8);
-  }, [rows]);
-
   const loading = rows === undefined;
 
   return (
@@ -258,15 +260,32 @@ export function MarketplaceTable() {
             table.setPageIndex(0);
           };
           return (
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5" role="group" aria-label="Filter by tag">
-              <Chip selected={!active} onClick={() => pick(undefined)}>
-                All
-              </Chip>
-              {topTags.map(([id]) => (
-                <Chip key={id} selected={active === id} onClick={() => pick(active === id ? undefined : id)}>
-                  {tagById(id)?.label ?? id}
-                </Chip>
-              ))}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin" role="group" aria-label="Filter by tag">
+                {AGENT_TAGS.map((t) => (
+                  <Chip key={t.id} selected={active === t.id} onClick={() => pick(active === t.id ? undefined : t.id)}>
+                    {t.label}
+                  </Chip>
+                ))}
+              </div>
+              <div className="inline-flex shrink-0 rounded-lg border border-border bg-muted p-0.5" role="group" aria-label="Filter by type">
+                {KINDS.map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    aria-pressed={kind === k.id}
+                    onClick={() => {
+                      setKind(k.id);
+                      table.setPageIndex(0);
+                    }}
+                    className={`cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                      kind === k.id ? "bg-black text-white shadow-2xs dark:bg-white dark:text-black" : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {k.label}
+                  </button>
+                ))}
+              </div>
             </div>
           );
         }}
@@ -341,8 +360,10 @@ export function MarketplaceTable() {
                       <TableCell colSpan={columns.length} className="py-16 text-center">
                         <div className="mx-auto flex max-w-xs flex-col items-center gap-2">
                           <SearchX className="size-7 text-muted-foreground" strokeWidth={1.5} />
-                          <p className="text-sm font-medium">No agents match</p>
-                          <p className="text-xs text-muted-foreground">Try another tag.</p>
+                          <p className="text-sm font-medium">{kind === "skill" ? "Skills are coming soon" : "No agents match"}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {kind === "skill" ? "Published skills will be listed here." : "Try another tag."}
+                          </p>
                           <Button
                             variant="outline"
                             size="sm"
@@ -359,7 +380,11 @@ export function MarketplaceTable() {
                   );
                 }
                 return list.map((row) => (
-                  <TableRow key={row.id} className="border-0">
+                  <TableRow
+                    key={row.id}
+                    onClick={() => router.push(`/space/marketplace/${row.original.slug}`)}
+                    className="cursor-pointer border-0"
+                  >
                     {row.getAllCells().map((cell) => (
                       <TableCell key={cell.id} className={`py-2.5 ${GRID}`}>
                         <table.FlexRender cell={cell} />
@@ -462,10 +487,8 @@ function Chip({ selected, onClick, children }: { selected: boolean; onClick: () 
       type="button"
       aria-pressed={selected}
       onClick={onClick}
-      className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
-        selected
-          ? "border-foreground bg-foreground text-background"
-          : "border-border bg-background text-black hover:border-foreground/40 dark:text-white"
+      className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border bg-white px-3 text-xs font-medium text-black transition-colors ${
+        selected ? "border-black ring-1 ring-black" : "border-neutral-300 hover:border-neutral-500"
       }`}
     >
       {children}

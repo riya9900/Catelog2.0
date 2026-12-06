@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
-import { Key, BookAlert, Plus } from "lucide-react";
+import { Key, BookAlert, Plus, FileText } from "lucide-react";
 import { Loupe } from "@lucasmarkes/hairline/react";
 import { AgentOnboardingDialog } from "@/modules/space/components/agent-onboarding-dialog";
 import { AgentCard, type AgentWithPricing } from "@/modules/space/components/agent-card";
@@ -73,7 +73,14 @@ export default function MyAgentsPage() {
             )}
           </div>
           {hasAgents && (
-            <div className="shrink-0">
+            <div className="shrink-0 flex items-center gap-2">
+              <Link
+                href="/space/creator/skills?new=1"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-background px-4 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-muted cursor-pointer"
+              >
+                <FileText className="size-3.5" />
+                Add Skill
+              </Link>
               <RainbowButton
                 type="button"
                 size="sm"
@@ -224,13 +231,14 @@ export default function MyAgentsPage() {
                   >
                     Add Agent
                   </Button>
-                  {/* Demo UI only: skills registration comes later. */}
-                  <Button
-                    type="button"
-                    className="h-9 rounded-md px-4 text-xs font-medium cursor-pointer"
-                  >
-                    Register Agent Skill
-                  </Button>
+                  <Link href="/space/creator/skills?new=1">
+                    <Button
+                      type="button"
+                      className="h-9 rounded-md px-4 text-xs font-medium cursor-pointer"
+                    >
+                      Register Agent Skill
+                    </Button>
+                  </Link>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
                   Agents: SDK · No-Code · Open-source

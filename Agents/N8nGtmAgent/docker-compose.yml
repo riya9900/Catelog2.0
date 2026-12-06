@@ -1,0 +1,22 @@
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      MARKETPLACE_KEY: ${MARKETPLACE_KEY:?set MARKETPLACE_KEY in .env}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?set OPENAI_API_KEY in .env}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"   # the workflow reads the two keys above
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-change-me-please}
+      WEBHOOK_URL: ${WEBHOOK_URL:-http://localhost:5678/}
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      GENERIC_TIMEZONE: UTC
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflow.json:/workflow.json:ro
+    # Import the workflow, switch it on, then start n8n.
+    entrypoint: ["/bin/sh", "-c", "n8n import:workflow --input=/workflow.json && n8n update:workflow --id=gtmagent01 --active=true; exec n8n start"]
+volumes:
+  n8n_data:

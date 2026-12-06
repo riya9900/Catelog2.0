@@ -1,0 +1,188 @@
+{
+  "id": "gtmagent01",
+  "name": "GTM Strategist (n8n)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gtm",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "n1",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "gtm-strategist"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.headers['x-marketplace-key'] }}",
+              "rightValue": "={{ $env.MARKETPLACE_KEY }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "n2",
+      "name": "Key is valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.OPENAI_BASE_URL || 'https://api.openai.com/v1') + '/chat/completions' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENAI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ model: 'gpt-4.1-mini', temperature: 0.4, response_format: { type: 'json_object' }, messages: [ { role: 'system', content: \"You are a senior go-to-market strategist. Be concrete and specific. Use short Markdown (headings, bullets), no filler. You have no web access: label every number as an estimate and never invent named statistics or sources. Reply with ONE JSON object with exactly these string keys: summary (3-4 sentences), marketResearch (max 250 words), competitorAnalysis (max 250 words), icpAndPositioning (max 200 words), gtmPlan (max 300 words, includes a 30/60/90-day plan).\" }, { role: 'user', content: 'Product: ' + $json.body.product + '\nTarget market: ' + ($json.body.targetMarket || 'not specified') + '\nBusiness model: ' + ($json.body.businessModel || 'not specified') + '\nStage: ' + ($json.body.stage || 'not specified') + '\nMonthly GTM budget: ' + ($json.body.budgetUsd !== undefined ? '$' + $json.body.budgetUsd : 'bootstrapped') } ] }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "n3",
+      "name": "GPT-4.1 mini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.choices?.[0]?.message?.content ?? '{}';\nlet r = {};\ntry { r = JSON.parse(raw); } catch (e) { r = { summary: raw }; }\nconst s = (v) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v));\nreturn [{ json: {\n  summary: s(r.summary),\n  marketResearch: s(r.marketResearch),\n  competitorAnalysis: s(r.competitorAnalysis),\n  icpAndPositioning: s(r.icpAndPositioning),\n  gtmPlan: s(r.gtmPlan),\n  modelUsed: 'gpt-4.1-mini',\n  disclaimer: 'AI-generated from model knowledge only, with no web access. Treat every number as an estimate and verify before acting.'\n} }];"
+      },
+      "id": "n4",
+      "name": "Shape reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "n5",
+      "name": "Reply",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"error\": \"unauthorized\" }",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "n6",
+      "name": "Reject",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        120
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Key is valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Key is valid?": {
+      "main": [
+        [
+          {
+            "node": "GPT-4.1 mini",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GPT-4.1 mini": {
+      "main": [
+        [
+          {
+            "node": "Shape reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape reply": {
+      "main": [
+        [
+          {
+            "node": "Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

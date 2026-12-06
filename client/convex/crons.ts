@@ -19,4 +19,7 @@ crons.interval("purge-archived-agents", { hours: 24 }, internal.agents.purgeArch
 // Creator earnings clear 48 hours after the run, then move into the creator's wallet
 crons.interval("release-creator-earnings", { hours: 1 }, internal.revenue.releaseDue);
 
+// Skills leave the 48-hour review window and become fully published
+crons.interval("promote-reviewed-skills", { hours: 1 }, internal.skills.promoteReviewed);
+
 export default crons;

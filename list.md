@@ -137,3 +137,21 @@ The heavy model sees the last 20 messages, the instant model the last 10, and th
 The cut is by message count, not tokens. A single get_run_results (3000 characters) or a details table counts as one message.
 Anything older than 20 messages is simply forgotten: the task, the budget, which agent the user picked.
 The checkpoint blob grows every turn, and getState loads all of it on every request.
+
+
+========================================================
+
+Yes, with four adjustments:
+
+Use "compatible", not "exact match". Two agents' schemas will almost never line up perfectly. Put each candidate next agent in one of three groups:
+Fits: A's output covers every required field of B's input.
+Needs mapping: a field has a different name, or a field is missing that the user can fill in by hand.
+Hidden: the types conflict.
+
+The connector line between two cards is where the mapping lives. Without a mapping step, the "Add next" list will usually come back empty.
+
+Only cloud agents can be steps. Self-hosted agents and skills are free listings that we never host, so a pipeline can't run them. Filter them out of the picker.
+The first card is "Input", the last is "Output". This replaces the "Trigger" card in the screenshot. The Input card is the first agent's input form, and the Output card is where results show.
+Make the pipeline plain JSON from day one. The canvas only draws it. Later, the chef agent's create_pipeline tool produces the same JSON. It's one zod schema, { steps: [{ agentId, mapping }] }, and the canvas and chef share it.
+
+Something for later: @temporalio/client is already installed. A pipeline run fits a Temporal workflow well, with one activity per agent, built-in retries, and a credit check before each step.

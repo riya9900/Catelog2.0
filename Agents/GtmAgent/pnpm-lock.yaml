@@ -21,8 +21,8 @@ importers:
         specifier: ^1.7.7
         version: 1.7.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0))(zod@4.6.7)
       catelog:
-        specifier: ^1.3.1
-        version: 1.3.1
+        specifier: ^2.0.0
+        version: 2.0.0
       dotenv:
         specifier: ^18.0.10
         version: 18.0.10
@@ -397,8 +397,8 @@ packages:
   base64-js@1.5.1:
     resolution: {integrity: sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==}
 
-  catelog@1.3.1:
-    resolution: {integrity: sha512-nyAIYmJpKfxcHDqAEk9EM+i3CuvQrJAclKlvSFuvC+y9E6lKELM9mrq8YVcAzIoqEGsApL7oCwyISK8bN7qpcQ==}
+  catelog@2.0.0:
+    resolution: {integrity: sha512-T4XpJ/aQzIBjNEDOjtBqbiQ4xnXUzMB7JlV6R9YPJo1eUAihPFMCDIMQR1oXzVPW2wqGbqRXdG1NQ2VvVIxqPw==}
     engines: {node: '>=18'}
     hasBin: true
 
@@ -742,7 +742,7 @@ snapshots:
 
   base64-js@1.5.1: {}
 
-  catelog@1.3.1:
+  catelog@2.0.0:
     dependencies:
       zod: 3.25.76
       zod-to-json-schema: 3.25.2(zod@3.25.76)

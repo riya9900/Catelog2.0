@@ -50,7 +50,7 @@ stream.progress(...)  → SDK emits task.progress (task stays "working")
 return value          → SDK emits task.completed automatically
 throw error           → SDK emits task.failed automatically
 client disconnects    → SDK emits task.canceled automatically
-ctx.needInput(...)    → SDK emits task.input_required (HITL suspension)
+agent.stop(runId)     → SDK emits task.failed with TASK_CANCELED
 ```
 
 The developer only writes normal `async/await` code. Task state is never their concern.
@@ -75,19 +75,11 @@ Keys are auto-discovered from environment variables (`CATELOG_SECRET_KEY`, `CATE
 
 ---
 
-### Decision 3: Three Execution Modes
+### Decision 3: One Execution Path, Plus Owner Controls
 
-**Problem:** Agents have fundamentally different execution profiles. A web search agent finishes in 2 seconds. A deep research graph may take 4 minutes. A document assistant may need to ask a clarifying question mid-run.
+**Problem:** Earlier versions offered three execution modes (sync, async with polling, conversational). Modes multiplied the surface area (job stores, polling endpoints, resume tokens) and made every guide longer than the agent it described.
 
-**Decision:** Three first-class execution modes, selectable with a single config field:
-
-```
-"sync"           → Direct HTTP/SSE connection, resolves in same request
-"async"          → Returns 202 Accepted + jobId, polled via GET /tasks/:id
-"conversational" → Supports ctx.needInput() for HITL suspension and resume
-```
-
-The developer sets `mode: "async"` and writes normal async code. The SDK handles the 202 response, background execution, job store, and polling endpoint automatically.
+**Decision:** One execution path. `POST /execute` streams over SSE (or returns one JSON body when the caller does not ask for SSE) and the run is bounded by the required `maxTimeoutMinute`. Long jobs simply stream progress. Control stays with the owner: `agent.stop(runId)`, `agent.stopAll()`, and a kill switch (`agent.kill()` / `agent.revive()`, also `POST /stop`, `/kill`, `/revive`) that stops active runs and refuses new ones. Stop endpoints accept only the secret key, a signed gateway request or dev mode.
 
 ---
 
@@ -157,7 +149,7 @@ Adapters handle streaming, telemetry extraction, tool call events, and graceful 
   "capabilities": {
     "streaming": true,
     "delta_stream": true,
-    "execution_modes": ["async"]
+    "max_timeout_seconds": 300
   }
 }
 ```
@@ -175,7 +167,7 @@ sdk/ts-sdk/src/
 ├── agent.ts        CatelogAgent class — the core engine
 ├── security.ts     Dual-mode auth: Bearer, HMAC-SHA256, public key, dev
 ├── sse.ts          SSEWriter — task lifecycle events, heartbeat, disconnect
-├── context.ts      AgentExecutionContext — session, needInput(), log, metric
+├── context.ts      AgentExecutionContext — input, stream, signal, log, metric, usage
 ├── telemetry.ts    2-layer telemetry collector + background reporter
 ├── adapters.ts     Framework adapters: OpenAI, Vercel AI SDK, LangGraph
 ├── schema.ts       Zod-to-JSON-Schema + runtime input validation
@@ -185,10 +177,10 @@ sdk/ts-sdk/src/
 
 | File | Responsibility |
 | :--- | :--- |
-| `agent.ts` | Routes `/health`, `/schema`, `/execute`, `/tasks/:id`. Dispatches execution modes. Normalizes results and errors. |
+| `agent.ts` | Routes `/health`, `/schema`, `/execute`, `/stop`, `/kill`, `/revive`. Enforces the time limit, stop and kill switch. Normalizes results and errors. |
 | `security.ts` | Detects auth method, verifies Bearer tokens, validates HMAC-SHA256 signatures, manages nonce replay cache. |
 | `sse.ts` | Writes canonical SSE frames, emits 8 task lifecycle event types, manages heartbeat timer and client disconnect detection. |
-| `context.ts` | Builds the `ctx` object passed to `execute()`. Manages session store for conversational agents. |
+| `context.ts` | Builds the `ctx` object passed to `execute()`. |
 | `telemetry.ts` | Collects base metrics, provides structured logger, fires background telemetry reports with silent failure. |
 | `adapters.ts` | Translates OpenAI, Vercel AI SDK, LangGraph, and generic async iterable outputs into Catelog stream events. |
 
@@ -216,12 +208,6 @@ data: {"event":"heartbeat","timestamp":1729410015000}
 
 event: task.completed                        ← from return result
 data: {"event":"task.completed","run_id":"run_abc","duration_ms":3412,"output":{...},"telemetry":{...}}
-```
-
-For `input-required` agents:
-```
-event: task.input_required                   ← from ctx.needInput({...})
-data: {"event":"task.input_required","run_id":"run_abc","prompt":"...","resume_token":"resume_abc123","input_schema":{...}}
 ```
 
 For failed agents:

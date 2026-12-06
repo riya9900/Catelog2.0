@@ -35,7 +35,6 @@ export function startAgentServer(agent: CatelogAgent<any, any>, options: ServerO
       renderBanner("startup", {
         name: agent.name,
         url,
-        mode: agent.mode,
         authConfigured: !!agent.security.getSecret(),
       });
     }

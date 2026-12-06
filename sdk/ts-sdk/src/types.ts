@@ -39,19 +39,7 @@ export type TaskState =
   | "working"
   | "completed"
   | "failed"
-  | "canceled"
-  | "input-required";
-
-// ─────────────────────────────────────────────────
-//  Execution Modes
-// ─────────────────────────────────────────────────
-
-/**
- * sync:           Direct HTTP/SSE — stream and resolve in same connection.
- * async:          Returns 202 Accepted immediately, polled via GET /tasks/:id.
- * conversational: Supports multi-turn with ctx.needInput() suspensions.
- */
-export type ExecutionMode = "sync" | "async" | "conversational";
+  | "canceled";
 
 // ─────────────────────────────────────────────────
 //  Telemetry
@@ -120,7 +108,6 @@ export interface AgentCapabilities {
   streaming: boolean;
   delta_stream?: boolean;
   max_timeout_seconds?: number;
-  execution_modes: ExecutionMode[];
 }
 
 export interface AgentManifest {
@@ -154,8 +141,6 @@ export interface ExecuteRequest<TInput = Record<string, unknown>> {
   run_id?: string;
   input: TInput;
   deadline_ms?: number;
-  /** Resume token for conversational continuation */
-  resume_token?: string;
   metadata?: {
     buyer_id?: string;
     session_id?: string;
@@ -181,28 +166,9 @@ export interface ExecuteFailureResponse {
   telemetry?: TelemetryData;
 }
 
-export interface ExecuteInputRequiredResponse {
-  run_id: string;
-  status: "input-required";
-  duration_ms: number;
-  prompt: string;
-  input_schema?: Record<string, unknown>;
-  resume_token: string;
-  telemetry?: TelemetryData;
-}
-
-export interface ExecuteAsyncAcceptedResponse {
-  run_id: string;
-  status: "working";
-  poll_url: string;
-  telemetry?: TelemetryData;
-}
-
 export type ExecuteResponse<TOutput = Record<string, unknown>> =
   | ExecuteSuccessResponse<TOutput>
-  | ExecuteFailureResponse
-  | ExecuteInputRequiredResponse
-  | ExecuteAsyncAcceptedResponse;
+  | ExecuteFailureResponse;
 
 // ─────────────────────────────────────────────────
 //  SSE Protocol Events
@@ -240,15 +206,6 @@ export interface TaskActivityEvent {
   timestamp: number;
 }
 
-export interface TaskInputRequiredEvent {
-  event: "task.input_required";
-  run_id: string;
-  prompt: string;
-  input_schema?: Record<string, unknown>;
-  resume_token: string;
-  timestamp: number;
-}
-
 export interface TaskCompletedEvent<TOutput = Record<string, unknown>> {
   event: "task.completed";
   run_id: string;
@@ -276,49 +233,27 @@ export type SSEProtocolEvent =
   | TaskProgressEvent
   | TaskDeltaEvent
   | TaskActivityEvent
-  | TaskInputRequiredEvent
   | TaskCompletedEvent
   | TaskFailedEvent
   | HeartbeatEvent;
 
 // ─────────────────────────────────────────────────
-//  Live Events for Async Polling (GET /tasks/:id)
+//  Owner controls: POST /stop, /kill, /revive
 // ─────────────────────────────────────────────────
 
-/**
- * One live event recorded while an async job runs.
- * Produced by `stream.step()`, `stream.progress()`, `stream.activity()` and `stream.emit()`.
- */
-export interface TaskEventRecord {
-  /** Monotonic sequence number (starts at 1). Use as the `?since=` cursor. */
-  seq: number;
-  /** Which stream helper produced this event. */
-  type: "step" | "progress" | "activity" | "event";
-  /** Epoch milliseconds when the event was recorded. */
-  timestamp: number;
-  /** Human-readable message (step label / progress message). */
-  message?: string;
-  /** Progress percentage (only for `type: "progress"`). */
-  percent?: number;
-  /** Activity or custom event name (for `type: "activity" | "event"`). */
-  name?: string;
-  /** Optional structured payload (for `type: "activity" | "event"`). */
-  data?: unknown;
+/** Response of `POST /stop` ({ "run_id": "..." }). */
+export interface StopResponse {
+  run_id: string;
+  /** `true` if the run was active and has been stopped. */
+  stopped: boolean;
 }
 
-/**
- * Optional live fields added to every `GET /tasks/:id` response.
- * Older clients simply ignore them.
- */
-export interface TaskPollLiveFields {
-  /** Most recent step/progress message, if any was emitted. */
-  current_step?: string;
-  /** Most recent progress percentage (0-100), if any was emitted. */
-  progress_pct?: number;
-  /** Events with `seq > since` (all buffered events when `since` is omitted). */
-  events: TaskEventRecord[];
-  /** Highest sequence number recorded so far. Pass back as `?since=` on the next poll. */
-  last_seq: number;
+/** Response of `POST /kill` and `POST /revive`. */
+export interface KillResponse {
+  /** `true` while the kill switch is on (new runs are refused). */
+  killed: boolean;
+  /** Run IDs that were running and have been stopped. */
+  stopped_runs: string[];
 }
 
 // ─────────────────────────────────────────────────
@@ -464,25 +399,12 @@ export interface AgentUsage {
 }
 
 // ─────────────────────────────────────────────────
-//  NeedInput result (for conversational agents)
-// ─────────────────────────────────────────────────
-
-export const NEED_INPUT_SYMBOL = Symbol.for("catelog.needInput");
-
-export interface NeedInputResult {
-  [NEED_INPUT_SYMBOL]: true;
-  prompt: string;
-  schema?: Record<string, unknown>;
-  continuation?: boolean;
-}
-
-// ─────────────────────────────────────────────────
 //  Execution Context
 // ─────────────────────────────────────────────────
 
 /**
  * Execution context supplied to the agent's `execute({ input, stream, ... })` handler.
- * Provides all operational handles for streaming, logging, metrics, multi-turn sessions, and abort signals.
+ * Provides all operational handles for streaming, logging, metrics, and abort signals.
  */
 export interface AgentExecutionContext<TInput = Record<string, unknown>> {
   /**
@@ -551,43 +473,6 @@ export interface AgentExecutionContext<TInput = Record<string, unknown>> {
    * Absolute deadline in epoch milliseconds when this execution will time out.
    */
   deadlineMs?: number;
-
-  /**
-   * Continuation/resume token when continuing an existing conversational multi-turn session.
-   */
-  resumeToken?: string;
-
-  /**
-   * Suspend task execution and request input from the human user or calling system.
-   * Yields a `task.input_required` SSE event.
-   * 
-   * @param opts Configuration containing prompt message and optional schema for expected input
-   * 
-   * @example
-   * if (!input.confirmation) {
-   *   return needInput({
-   *     prompt: "Do you want to proceed with executing the trade?",
-   *     schema: { type: "object", properties: { confirmation: { type: "boolean" } } }
-   *   });
-   * }
-   */
-  needInput: (opts: { prompt: string; schema?: Record<string, unknown>; continuation?: boolean }) => NeedInputResult;
-
-  /**
-   * State management store for multi-turn conversational agents across `needInput` rounds.
-   * 
-   * @example
-   * session.set("stage", "confirmed");
-   * const stage = session.get<string>("stage");
-   */
-  session: {
-    /** Get a value from session store */
-    get: <T = unknown>(key: string) => T | undefined;
-    /** Set a value in session store */
-    set: (key: string, value: unknown) => void;
-    /** Retrieve all key-value pairs stored in this session */
-    getAll: () => Record<string, unknown>;
-  };
 }
 
 export interface AgentExecutionResult<TOutput = Record<string, unknown>> {

@@ -9,10 +9,8 @@
 1. [Installation](#1-installation)
 2. [Environment Setup](#2-environment-setup)
 3. [The Minimal Agent](#3-the-minimal-agent)
-4. [Agent Types](#4-agent-types)
-   - [Sync Agent](#41-sync-agent--fast-direct-response)
-   - [Async Agent](#42-async-agent--long-running-background-jobs)
-   - [Conversational Agent](#43-conversational-agent--multi-turn--hitl)
+4. [Writing the Agent](#4-writing-the-agent)
+   - [Stop and kill switch](#42-stop-and-kill-switch)
 5. [Framework Integrations](#5-framework-integrations)
    - [OpenAI SDK](#51-openai-sdk)
    - [Vercel AI SDK](#52-vercel-ai-sdk)
@@ -114,15 +112,15 @@ That's it. You get:
 
 ---
 
-## 4. Agent Types
+## 4. Writing the Agent
 
-Choose the execution mode that matches your agent's behavior.
+Every agent works the same way: `POST /execute` streams events live over SSE (or returns one JSON body if the caller does not ask for SSE). Long jobs just keep reporting `stream.progress()`; the run is bounded by `maxTimeoutMinute`.
 
 ---
 
-### 4.1 Sync Agent — Fast, Direct Response
+### 4.1 A typical agent
 
-**Best for:** Tool calls, Q&A, text generation, summarization, search — anything that completes within ~30 seconds.
+**Best for:** tool calls, Q&A, text generation, summarization, search, research.
 
 **How it works:** The client opens a connection, the agent streams events, and the connection closes when the task completes.
 
@@ -133,7 +131,6 @@ import { z } from "zod";
 const agent = createAgent({
   maxTimeoutMinute: 5, // required: hard limit per run, in minutes
   name: "Web Summarizer",
-  mode: "sync", // default — can be omitted
 
   inputSchema: z.object({
     url: z.string().url().describe("The URL to summarize"),
@@ -189,196 +186,25 @@ task.completed   → { title, summary, readingTimeMinutes } + telemetry
 
 ---
 
-### 4.2 Async Agent — Long-Running Background Jobs
-
-**Best for:** Deep research, PDF generation, web scraping, multi-agent workflows — anything that takes more than 30 seconds or risks hitting HTTP gateway timeouts.
-
-**How it works:** The SDK immediately returns `202 Accepted` with a job ID. The marketplace polls `GET /tasks/:id` until the job completes. You write normal `async/await` code — the SDK handles the polling infrastructure.
+### 4.2 Stop and kill switch
 
 ```ts
-import { createAgent } from "catelog";
-import { z } from "zod";
-
-const agent = createAgent({
-  maxTimeoutMinute: 5, // required: hard limit per run, in minutes
-  name: "Deep Research Agent",
-  mode: "async",
-
-  inputSchema: z.object({
-    topic: z.string().describe("Research topic or company name"),
-    depth: z.enum(["quick", "deep", "comprehensive"]).default("deep"),
-  }),
-
-  outputSchema: z.object({
-    report: z.string(),
-    sources: z.array(z.string()),
-    wordCount: z.number(),
-  }),
-
-  async execute({ input, stream, log }) {
-    // The client already has the 202 + job ID
-    // Live events are automatically recorded in a ring buffer for GET /tasks/:id:
-    stream.step("Initializing deep research vectors...");
-    stream.progress(10, "Crawling targeted web sources...");
-    log.info("Starting deep research", { topic: input.topic, depth: input.depth });
-
-    const sources = await crawlAndScrape(input.topic); // May take minutes
-    stream.progress(60, `Synthesizing ${sources.length} sources with LLM...`);
-
-    const report = await generateReport(sources, input.depth);
-    stream.progress(100, "Research compiled.");
-
-    log.info("Research complete", { sources: sources.length });
-
-    return {
-      output: {
-        report,
-        sources: sources.map((s) => s.url),
-        wordCount: report.split(" ").length,
-      },
-      telemetry: {
-        model_used: "gpt-4o",
-        llm_tokens: { prompt: 8500, completion: 3500, total: 12000 },
-        cost_usd: 0.052,
-      },
-    };
-  },
-});
-
-agent.listen(3000);
+agent.stop(runId, "customer asked");  // ends that run with task.failed TASK_CANCELED; returns true/false
+agent.stopAll("maintenance");         // stops every active run, still accepts new ones
+agent.kill("budget reached");         // stops everything AND refuses new runs: 503 AGENT_KILLED
+agent.revive();                       // accepts runs again
+agent.isKilled; agent.activeRunIds;
 ```
 
-**The request / response cycle (Live Event-Enriched Polling):**
+Over HTTP, with the secret key (or a signed gateway request, or local dev mode):
 
-```
-POST /execute
-→ 202 Accepted
-  { "run_id": "run_abc", "status": "working", "poll_url": "/tasks/run_abc" }
-
-GET /tasks/run_abc?since=0 (marketplace polls every 2-3s with ?since cursor)
-→ 200 {
-    "status": "working",
-    "elapsed_ms": 5200,
-    "current_step": "Crawling targeted web sources...",
-    "progress_pct": 10,
-    "events": [
-      { "seq": 1, "type": "step", "timestamp": 172975..., "message": "Initializing deep research vectors..." },
-      { "seq": 2, "type": "progress", "timestamp": 172975..., "percent": 10, "message": "Crawling targeted web sources..." }
-    ],
-    "last_seq": 2
-  }
-
-GET /tasks/run_abc?since=2 (when finished)
-→ 200 {
-    "status": "completed",
-    "duration_ms": 14200,
-    "current_step": "Research compiled.",
-    "progress_pct": 100,
-    "events": [
-      { "seq": 3, "type": "progress", "timestamp": 172975..., "percent": 60, "message": "Synthesizing sources..." },
-      { "seq": 4, "type": "progress", "timestamp": 172975..., "percent": 100, "message": "Research compiled." }
-    ],
-    "last_seq": 4,
-    "output": { "report": "...", "sources": [...], "wordCount": 4200 },
-    "telemetry": {
-      "model_used": "gpt-4o",
-      "llm_tokens": { "prompt": 8500, "completion": 3500, "total": 12000 },
-      "cost_usd": 0.052,
-      "duration_ms": 14200
-    }
-  }
+```bash
+curl -X POST http://localhost:3000/stop   -H "Authorization: Bearer cat_sec_live_your_key" -H "Content-Type: application/json" -d '{"run_id":"run_abc123"}'
+curl -X POST http://localhost:3000/kill   -H "Authorization: Bearer cat_sec_live_your_key"
+curl -X POST http://localhost:3000/revive -H "Authorization: Bearer cat_sec_live_your_key"
 ```
 
----
-
-### 4.3 Conversational Agent — Multi-Turn & HITL
-
-**Best for:** Document assistants, workflow agents, code review bots, or any agent that needs to ask the user a clarifying question mid-run before proceeding.
-
-**How it works:** The agent calls `needInput({...})` (from the `execute` context) to suspend execution and emit a `task.input_required` SSE event with a resume token. The marketplace shows a form to the buyer. When the buyer submits, the agent is re-invoked with the resume token and the previous session state intact.
-
-```ts
-import { createAgent } from "catelog";
-import { z } from "zod";
-
-const agent = createAgent({
-  maxTimeoutMinute: 5, // required: hard limit per run, in minutes
-  name: "SQL Query Assistant",
-  mode: "conversational",
-
-  inputSchema: z.object({
-    question: z.string().describe("What would you like to know?"),
-    // resume fields — optional, provided on second invocation
-    selectedTable: z.string().optional(),
-  }),
-
-  async execute({ input, needInput, session, stream, log }) {
-    // ── First invocation: user sends { question: "show me orders" } ──
-    if (!input.selectedTable) {
-      stream.progress(20, "Checking available tables...");
-      const tables = await getAvailableTables();
-      log.info("Tables discovered", { count: tables.length });
-
-      // Suspend and ask for input — does NOT complete the task
-      return needInput({
-        prompt: `I found ${tables.length} tables. Which one would you like to query?`,
-        schema: {
-          type: "object",
-          properties: {
-            selectedTable: {
-              type: "string",
-              enum: tables,
-              description: "Choose the table to query",
-            },
-          },
-          required: ["selectedTable"],
-        },
-      });
-    }
-
-    // ── Second invocation: user submits { question: "...", selectedTable: "orders" } ──
-    stream.progress(30, `Querying ${input.selectedTable}...`);
-    log.info("Querying table", { table: input.selectedTable });
-
-    const results = await runQuery(input.selectedTable, input.question);
-
-    // Session state is available across turns
-    const previousQueries = session.get<string[]>("queryHistory") ?? [];
-    session.set("queryHistory", [...previousQueries, input.question]);
-
-    stream.delta(`Found ${results.length} records in ${input.selectedTable}.\n`);
-
-    return {
-      output: {
-        table: input.selectedTable,
-        rowCount: results.length,
-        preview: results.slice(0, 5),
-      },
-    };
-  },
-});
-
-agent.listen(3000);
-```
-
-**The SSE event flow:**
-
-```
-First invocation:
-  task.status → "working"
-  task.progress → 20%, "Checking available tables..."
-  task.input_required → { prompt: "...", resume_token: "resume_abc", input_schema: {...} }
-
-  [Marketplace shows a form to the buyer]
-  [Buyer selects "orders" and submits]
-
-Second invocation (resume):
-  POST /execute { input: { question: "...", selectedTable: "orders" }, resume_token: "resume_abc" }
-  task.status → "working"
-  task.progress → 30%, "Querying orders..."
-  task.delta → "Found 142 records..."
-  task.completed → { table: "orders", rowCount: 142, preview: [...] }
-```
+A public key or test token gets `403 AUTH_FORBIDDEN`. The run ends on time even if your code ignores `signal`. The kill switch is in memory and resets on restart. See `Catelog-TS.md` section 6.
 
 ---
 
@@ -633,7 +459,6 @@ import { z } from "zod";
 const agent = createAgent({
   maxTimeoutMinute: 5, // required: hard limit per run, in minutes
   name: "Claude Researcher",
-  mode: "async",                                     // Claude runs take 10-60s
   inputSchema: z.object({ prompt: z.string() }),
 
   async execute({ input, stream, signal, metric }) {
@@ -722,7 +547,7 @@ import { agent } from "./my-agent.js";
 const app = express();
 app.get("/", (_req, res) => res.send("my existing app"));
 
-// Serves /agent/health, /agent/schema, /agent/execute, /agent/tasks/:id
+// Serves /agent/health, /agent/schema, /agent/execute, /agent/stop, /agent/kill
 app.use("/agent", (req, res) => agent.handleRequest(req, res));
 app.use(express.json());          // your own body parser goes AFTER the agent mount
 
@@ -745,12 +570,11 @@ All of these are available on the `stream` object inside `execute()`:
 | `stream.delta()` | `(text: string, type?: "text" \| "json_patch")` | Emits a `task.delta` event — live text token | No |
 | `stream.write()` | `(text: string)` | Alias for `stream.delta(text)` | No |
 | `stream.activity()` | `(type: string, data?: object)` | Emits a `task.activity` event (tool calls, etc.) | No |
-| `stream.step()` | `(label: string)` | Legacy alias — maps to `stream.progress(0, label)` | No |
+| `stream.step()` | `(label: string)` | Relabels the current step without moving the bar | No |
 | `stream.emit()` | `(event: string, data: unknown)` | Raw SSE event emitter | No |
 | `stream.isClosed()` | `() => boolean` | Check if client disconnected | — |
 | `return value` | any | Completes the task with output | **Yes** |
 | `throw error` | Error | Fails the task | **Yes** |
-| `needInput()` | `(opts)` | Suspends with input-required | **Yes** |
 
 ---
 
@@ -949,8 +773,7 @@ curl http://localhost:3000/health
   "capabilities": {
     "streaming": true,
     "delta_stream": true,
-    "max_timeout_seconds": 300,
-    "execution_modes": ["sync"]
+    "max_timeout_seconds": 300
   }
 }
 ```
@@ -967,7 +790,7 @@ curl http://localhost:3000/schema
   "name": "My Research Agent",
   "version": "1.0.0",
   "protocol_version": "1.0.0",
-  "capabilities": { "streaming": true, "execution_modes": ["sync"] },
+  "capabilities": { "streaming": true, "max_timeout_seconds": 300 },
   "input_schema": { "type": "object", "properties": { "query": { "type": "string" } } },
   "output_schema": { "type": "object", "properties": { "report": { "type": "string" } } }
 }
@@ -987,16 +810,6 @@ curl -X POST http://localhost:3000/execute \
   -H "Authorization: Bearer cat_sec_live_your_key" \
   -H "Content-Type: application/json" \
   -d '{"input": {"query": "AI trends 2025"}}'
-```
-
-### `GET /tasks/:id` *(async mode only)*
-Polls the status of a background async job.
-
-```bash
-curl http://localhost:3000/tasks/run_abc123
-```
-```json
-{ "run_id": "run_abc123", "status": "working", "elapsed_ms": 4200 }
 ```
 
 ## Stream
@@ -1054,7 +867,6 @@ npx tsx test/index.test.ts
 5. The marketplace automatically:
    - Pings `GET /health` — verifies reachability and protocol version
    - Fetches `GET /schema` — populates agent name, version, and input form
-   - Checks `capabilities.execution_modes` — marks sync/async/conversational support
 6. Pick 2 to 4 tags and write a description of **20 to 100 words** in the dashboard (the SDK never asks for one), then set your price and publish
 
 ---
@@ -1113,34 +925,7 @@ async execute({ input, stream, signal }) {
 
 Everything here is optional.
 
-### 14.1 Job stores (async mode)
-
-By default async jobs live in memory and vanish on restart. Plug in a store to keep them:
-
-```ts
-import { createAgent, RedisJobStore, SqliteJobStore } from "catelog";
-import Redis from "ioredis";
-
-createAgent({
-  maxTimeoutMinute: 5, // required: hard limit per run, in minutes
-  name: "Deep Researcher",
-  mode: "async",
-  jobStore: new RedisJobStore(new Redis(process.env.REDIS_URL!), { ttlMs: 86_400_000 }),
-  // jobStore: new SqliteJobStore({ path: "/data/jobs.db" }),   // Node 22.5+, needs a persistent volume
-  async execute(ctx) { /* ... */ },
-});
-```
-
-| Store | Needs | Notes |
-| :--- | :--- | :--- |
-| `MemoryJobStore` (default) | nothing | Lost on restart |
-| `RedisJobStore(client, { prefix?, ttlMs? })` | an `ioredis` or `redis` (node-redis v4+) client you create | Shared across instances |
-| `SqliteJobStore({ path?, ttlMs? })` | Node 22.5+ (`node:sqlite`) | Single instance, file on a volume |
-| your own | implement `JobStore` | `get(runId)`, `set(job)`, optional `close()` |
-
-**What survives a restart:** finished results (`completed` / `failed`) stay pollable. A task that was *running* when the process died cannot be resumed. Once its heartbeat is 20 seconds old it is reported as `failed` with code `TASK_INTERRUPTED` and `retryable: true`, so the buyer can resubmit. Store errors are logged and never crash a running agent.
-
-### 14.2 Limits
+### 14.1 Limits
 
 ```ts
 createAgent({
@@ -1165,7 +950,7 @@ createAgent({
 
 Limits apply to `POST /execute` only. With nothing set there are no limits.
 
-### 14.3 Graceful shutdown
+### 14.2 Graceful shutdown
 
 `agent.listen()` listens for `SIGTERM` and `SIGINT`. It stops taking new runs (`503 SHUTTING_DOWN`), waits for running tasks, then exits. After `shutdownTimeoutMs` (default 25000) remaining tasks are aborted and marked `TASK_INTERRUPTED`. A second signal exits immediately.
 
@@ -1176,9 +961,9 @@ agent.listen({ port: 3000, handleSignals: false });   // your own handler: await
 
 Set your container stop grace period (Docker `--stop-timeout`, Kubernetes `terminationGracePeriodSeconds`) a few seconds above `shutdownTimeoutMs`. Docker's default is 10 seconds.
 
-### 14.4 New error codes
+### 14.3 Extra error codes
 
-`TASK_INTERRUPTED`, `RATE_LIMITED`, `SERVER_BUSY`, `SHUTTING_DOWN`, `PAYLOAD_TOO_LARGE`.
+`TASK_INTERRUPTED`, `AGENT_KILLED`, `AUTH_FORBIDDEN`, `RATE_LIMITED`, `SERVER_BUSY`, `SHUTTING_DOWN`, `PAYLOAD_TOO_LARGE`.
 
 ---
 
@@ -1207,14 +992,12 @@ const agent = createAgent({
   name: string,                    // Required
   id?: string,                     // Auto-slugified from name
   version?: string,                // Default: "1.0.0"
-  mode?: "sync" | "async" | "conversational", // Default: "sync"
   secretKey?: string,              // Auto-read from CATELOG_SECRET_KEY
   publicKey?: string,              // Auto-read from CATELOG_PUBLIC_KEY
   inputSchema?: ZodSchema | JSONSchema,  // Optional
   outputSchema?: ZodSchema | JSONSchema, // Optional
   telemetry?: { endpoint?: string; disabled?: boolean },
   maxTimeoutMinute: number, // REQUIRED — hard per-run limit; advertised as capabilities.max_timeout_seconds
-  jobStore?: JobStore,             // async persistence (Redis / SQLite / custom)
   limits?: { maxConcurrent?, maxBodyBytes?, rateLimit?, trustProxy? },
 
   async execute(ctx) {
@@ -1224,13 +1007,12 @@ const agent = createAgent({
     // ctx.signal       AbortSignal
     // ctx.log          structured logger
     // ctx.metric       metric recorder
-    // ctx.metadata     buyer/session metadata
-    // ctx.session      get/set for conversational state
-    // ctx.needInput()  suspend for HITL input
+    // ctx.metadata     buyer metadata
 
     return { output: { ... }, telemetry: { ... } }; // or just return { ... }
   },
 });
 
+agent.stop(runId); agent.kill(); agent.revive(); // owner controls
 agent.listen(3000); // or agent.listen({ port, shutdownTimeoutMs, handleSignals })
 ```

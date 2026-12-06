@@ -30,7 +30,8 @@ async function runTests() {
   const health = minimalAgent.getHealth();
   assert(health.status === "ready", "Health status = ready");
   assert(health.protocol_version === "1.0.0", "Protocol version = 1.0.0");
-  assert(health.capabilities?.execution_modes?.includes("sync") === true, "Capabilities include sync mode");
+  assert(health.capabilities?.streaming === true, "Capabilities include streaming");
+  assert(!("execution_modes" in (health.capabilities as object)), "No execution_modes advertised");
   assert(typeof health.uptime_seconds === "number", "Uptime is a number");
 
   const manifest = minimalAgent.getManifest();
@@ -181,23 +182,11 @@ async function runTests() {
   assert(typeof devResult.runId === "string", "Dev mode generates runId");
   process.env.NODE_ENV = originalEnv;
 
-  // ─── Test 8: Execution Modes ───
-  console.log("\n8️⃣  Execution modes — sync, async, conversational...");
-  const syncAgent = createAgent({ maxTimeoutMinute: 1, name: "Sync", async execute() { return { ok: true }; } });
-  assert(syncAgent.mode === "sync", "Default mode is sync");
-
-  const asyncAgent = createAgent({ maxTimeoutMinute: 1, name: "Async", mode: "async", async execute() { return { ok: true }; } });
-  assert(asyncAgent.mode === "async", "Async mode set correctly");
-  assert(asyncAgent.capabilities.execution_modes.includes("async"), "Capabilities include async");
-
-  const convAgent = createAgent({ maxTimeoutMinute: 1, name: "Conv", mode: "conversational", async execute() { return { ok: true }; } });
-  assert(convAgent.mode === "conversational", "Conversational mode set correctly");
-
-  // ─── Test 9: Health Check includes capabilities ───
-  console.log("\n9️⃣  Health check includes capabilities for registration probe...");
-  const richHealth = asyncAgent.getHealth();
+  // ─── Test 8: Health Check includes capabilities ───
+  console.log("\n8️⃣  Health check includes capabilities for registration probe...");
+  const richHealth = minimalAgent.getHealth();
   assert(!!richHealth.capabilities, "Health response includes capabilities");
-  assert(richHealth.capabilities!.execution_modes.includes("async"), "Health shows async in capabilities");
+  assert(!("mode" in minimalAgent), "Agents have no execution mode");
 
   // ─── Test 10: Public Key Auth ───
   console.log("\n🔟 Public key auth (cat_pub_live_...)...");

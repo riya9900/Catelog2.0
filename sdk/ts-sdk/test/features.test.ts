@@ -1,13 +1,6 @@
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import {
-  createAgent,
-  MemoryJobStore,
-  RedisJobStore,
-  SqliteJobStore,
-  type JobStore,
-  type StoredJob,
-} from "../src/index.js";
+import { createAgent } from "../src/index.js";
 
 let passed = 0;
 let failed = 0;
@@ -39,69 +32,10 @@ const post = (base: string, body: unknown) =>
   });
 
 async function main() {
-  console.log("🧪 Feature tests: job stores, limits, shutdown\n");
-
-  // ─── Async job survives an agent "restart" via a shared store ───
-  console.log("1️⃣  Async job persisted in a shared store...");
-  const store = new MemoryJobStore();
-  const a1 = createAgent({ maxTimeoutMinute: 1,
-    name: "Async A",
-    mode: "async",
-    jobStore: store,
-    async execute({ stream }) {
-      stream.step("working");
-      await sleep(50);
-      return { output: { ok: true } };
-    },
-  });
-  const s1 = await start(a1);
-  const accepted = await (await post(s1.base, { input: {} })).json();
-  assert(accepted.status === "working", "202 body says working");
-  await sleep(200);
-  const done = await (await fetch(`${s1.base}/tasks/${accepted.run_id}`)).json();
-  assert(done.status === "completed" && done.output?.ok === true, "Job completes");
-  assert(Array.isArray(done.events) && done.events.length > 0, "Events included in poll");
-  s1.server.close();
-
-  const a2 = createAgent({ maxTimeoutMinute: 1, name: "Async B", mode: "async", jobStore: store, async execute() { return {}; } });
-  const s2 = await start(a2);
-  const afterRestart = await (await fetch(`${s2.base}/tasks/${accepted.run_id}`)).json();
-  assert(afterRestart.status === "completed" && afterRestart.output?.ok === true, "New agent instance reads finished job");
-  const missing = await fetch(`${s2.base}/tasks/nope`);
-  assert(missing.status === 404, "Unknown job -> 404");
-
-  // ─── Stale "working" job from a dead process ───
-  console.log("\n2️⃣  Orphaned working job...");
-  await store.set({ runId: "dead_1", status: "working", createdAt: Date.now() - 60_000, updatedAt: Date.now() - 60_000 });
-  const orphan = await (await fetch(`${s2.base}/tasks/dead_1`)).json();
-  assert(orphan.status === "failed" && orphan.error?.code === "TASK_INTERRUPTED", "Reported as TASK_INTERRUPTED");
-  assert(orphan.error?.retryable === true, "Marked retryable");
-  s2.server.close();
-
-  // ─── Redis adapter with a fake client ───
-  console.log("\n3️⃣  Redis + SQLite adapters...");
-  const kv = new Map<string, string>();
-  const redis = new RedisJobStore({
-    get: async (k) => kv.get(k) ?? null,
-    set: async (k, v) => void kv.set(k, v),
-    expire: async () => 1,
-  });
-  const job: StoredJob = { runId: "r1", status: "completed", output: { x: 1 }, createdAt: Date.now(), updatedAt: Date.now() };
-  await redis.set(job);
-  assert((await redis.get("r1"))?.output?.x === 1, "RedisJobStore round-trip");
-  assert((await redis.get("zzz")) === undefined, "RedisJobStore miss -> undefined");
-
-  try {
-    const sqlite: JobStore = new SqliteJobStore({ path: ":memory:" });
-    await sqlite.set(job);
-    assert((await sqlite.get("r1"))?.output?.x === 1, "SqliteJobStore round-trip");
-    await sqlite.close?.();
-  } catch (err) {
-    console.log(`   ⏭️  SqliteJobStore skipped (${(err as Error).message})`);
-  }
+  console.log("🧪 Feature tests: limits, shutdown, timeouts\n");
 
   // ─── Limits ───
-  console.log("\n4️⃣  Limits...");
+  console.log("\n1️⃣  Limits...");
   const open = createAgent({ maxTimeoutMinute: 1, name: "Open", async execute() { return { ok: 1 }; } });
   const so = await start(open);
   assert((await post(so.base, { input: { pad: "x".repeat(5000) } })).status === 200, "No limits by default");
@@ -142,7 +76,7 @@ async function main() {
   sb.server.close();
 
   // ─── Graceful shutdown ───
-  console.log("\n5️⃣  Graceful shutdown...");
+  console.log("\n2️⃣  Graceful shutdown...");
   const slow = createAgent({ maxTimeoutMinute: 1,
     name: "Slow",
     async execute() { await sleep(300); return { output: { done: true } }; },
@@ -160,24 +94,8 @@ async function main() {
   assert(Date.now() - t0 < 2000, "Shutdown returns once idle (no full timeout wait)");
   ss.server.close();
 
-  const stuck = createAgent({ maxTimeoutMinute: 1,
-    name: "Stuck",
-    mode: "async",
-    async execute({ signal }) {
-      await new Promise((r) => signal.addEventListener("abort", r));
-      return {};
-    },
-  });
-  const sk = await start(stuck);
-  const acc = await (await post(sk.base, { input: {} })).json();
-  await sleep(50);
-  await stuck.shutdown(100);
-  const killed = await (await fetch(`${sk.base}/tasks/${acc.run_id}`)).json();
-  assert(killed.status === "failed" && killed.error?.code === "TASK_INTERRUPTED", "Overdue async job marked TASK_INTERRUPTED");
-  sk.server.close();
-
   // ─── Enforced timeout (maxTimeoutMinute) ───
-  console.log("\n6️⃣  Timeout enforcement...");
+  console.log("\n3️⃣  Timeout enforcement...");
   let threw = "";
   try {
     createAgent({ name: "NoTimeout", async execute() { return {}; } } as any);
@@ -212,14 +130,6 @@ async function main() {
   const sseText = await sseRes.text();
   assert(sseText.includes("EXECUTION_TIMEOUT") && sseText.includes("task.failed"), "SSE: emits task.failed with EXECUTION_TIMEOUT");
   hs.server.close();
-
-  const ha = hang({ mode: "async" });
-  const as = await start(ha);
-  const hungJob = await (await post(as.base, { input: {} })).json();
-  await sleep(900);
-  const polled = await (await fetch(`${as.base}/tasks/${hungJob.run_id}`)).json();
-  assert(polled.status === "failed" && polled.error?.code === "EXECUTION_TIMEOUT", "Async: hung job ends as EXECUTION_TIMEOUT");
-  as.server.close();
 
   const longAgent = createAgent({
     name: "ShortDeadline",

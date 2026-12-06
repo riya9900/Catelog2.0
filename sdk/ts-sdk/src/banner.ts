@@ -35,7 +35,6 @@ const c = {
 export interface BannerDetails {
   name?: string;
   url?: string;
-  mode?: string;
   authConfigured?: boolean;
 }
 
@@ -79,7 +78,6 @@ export function renderBanner(mode: "install" | "startup" = "install", details?: 
   } else {
     const name = details?.name || "Catelog Agent";
     const url = details?.url || "http://localhost:3000";
-    const execMode = details?.mode || "sync";
     const hasAuth = details?.authConfigured ?? false;
 
     console.log(`  ${c.green}●${c.reset} ${c.bold}${name}${c.reset} is active and ready for jobs!`);
@@ -87,7 +85,6 @@ export function renderBanner(mode: "install" | "startup" = "install", details?: 
 
     // Server info
     console.log(`  ${c.dim}URL:${c.reset}       ${c.brightCyan}${url}${c.reset}`);
-    console.log(`  ${c.dim}Mode:${c.reset}      ${c.white}${execMode}${c.reset}`);
     console.log(`  ${c.dim}Auth:${c.reset}      ${hasAuth ? `${c.green}✔ Secret key configured${c.reset}` : `${c.yellow}⚠ Dev mode (no auth)${c.reset}`}`);
     console.log(line);
 
@@ -96,9 +93,9 @@ export function renderBanner(mode: "install" | "startup" = "install", details?: 
     console.log(`    ${c.green}GET ${c.reset} ${c.white}${url}/health${c.reset}    ${c.gray}← Ping probe${c.reset}`);
     console.log(`    ${c.green}GET ${c.reset} ${c.white}${url}/schema${c.reset}    ${c.gray}← Agent manifest${c.reset}`);
     console.log(`    ${c.brightMagenta}POST${c.reset} ${c.white}${url}/execute${c.reset}   ${c.gray}← Run agent${c.reset}`);
-    if (execMode === "async") {
-      console.log(`    ${c.cyan}GET ${c.reset} ${c.white}${url}/tasks/:id${c.reset} ${c.gray}← Poll async job${c.reset}`);
-    }
+    console.log(`    ${c.brightMagenta}POST${c.reset} ${c.white}${url}/stop${c.reset}      ${c.gray}← Stop one run (owner)${c.reset}`);
+    console.log(`    ${c.brightMagenta}POST${c.reset} ${c.white}${url}/kill${c.reset}      ${c.gray}← Kill switch on (owner)${c.reset}`);
+    console.log(`    ${c.brightMagenta}POST${c.reset} ${c.white}${url}/revive${c.reset}    ${c.gray}← Kill switch off (owner)${c.reset}`);
   }
 
   console.log(doubleLine + "\n");

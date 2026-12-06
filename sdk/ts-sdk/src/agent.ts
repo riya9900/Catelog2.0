@@ -1,11 +1,9 @@
-import { randomUUID } from "node:crypto";
 import { SecurityManager, SecurityVerificationError } from "./security.js";
-import { SSEWriter, NoopStream, BufferedStream } from "./sse.js";
+import { SSEWriter, NoopStream } from "./sse.js";
 import { toJsonSchema, validateSchemaData, type SchemaLike } from "./schema.js";
 import { buildExecutionContext } from "./context.js";
 import { TelemetryReporter } from "./telemetry.js";
 import { runWithTracker } from "./usage.js";
-import { MemoryJobStore, type JobStore, type StoredJob } from "./jobstore.js";
 import { BodyTooLargeError, LimitGuard, type LimitsConfig } from "./limits.js";
 import {
   pipeAiSdkStream,
@@ -15,19 +13,17 @@ import {
 } from "./adapters.js";
 import {
   PROTOCOL_VERSION,
-  NEED_INPUT_SYMBOL,
   type AgentCapabilities,
   type AgentExecutionContext,
   type AgentExecutionResult,
   type AgentManifest,
   type ExecuteRequest,
   type ExecuteResponse,
-  type ExecutionMode,
   type HealthCheckResponse,
-  type NeedInputResult,
   type StructuredError,
+  type StopResponse,
+  type KillResponse,
   type TelemetryData,
-  type TaskPollLiveFields,
 } from "./types.js";
 import { startAgentServer, type ServerOptions } from "./server.js";
 import type { IncomingMessage, ServerResponse, Server } from "node:http";
@@ -54,14 +50,7 @@ export interface CatelogAgentConfig<TInput = any, TOutput = any> {
    */
   publicKey?: string;
   /**
-   * Execution mode:
-   * - "sync" (default): Direct HTTP/SSE stream, resolves in same connection.
-   * - "async": Returns 202 immediately, polled via GET /tasks/:id.
-   * - "conversational": Supports ctx.needInput() for HITL multi-turn.
-   */
-  mode?: ExecutionMode;
-  /**
-   * REQUIRED. Hard limit, in minutes, for a single run (sync, async and conversational).
+   * REQUIRED. Hard limit, in minutes, for a single run.
    * When it elapses the run fails with `EXECUTION_TIMEOUT` (retryable) and `signal` is aborted,
    * even if your code ignores the signal. A caller's `deadline_ms` can only shorten it.
    * Fractions are allowed (e.g. `0.5` = 30 seconds).
@@ -82,44 +71,18 @@ export interface CatelogAgentConfig<TInput = any, TOutput = any> {
    *
    * - Return a value → task completes automatically
    * - Throw an error → task fails automatically
-   * - Use ctx.needInput() → task suspends for human input
+   * - Watch ctx.signal → it aborts on timeout, stop() and kill()
    * - Use stream.delta() / stream.progress() → real-time events to marketplace
    */
-  execute: (ctx: AgentExecutionContext<TInput>) => Promise<AgentExecutionResult<TOutput> | NeedInputResult | TOutput>;
+  execute: (ctx: AgentExecutionContext<TInput>) => Promise<AgentExecutionResult<TOutput> | TOutput>;
   /** Optional telemetry reporting config */
   telemetry?: {
     endpoint?: string;
     disabled?: boolean;
   };
-  /**
-   * Where async jobs are stored (`mode: "async"`). Default: in-memory.
-   * Use `RedisJobStore` / `SqliteJobStore` (or your own) so finished results survive restarts.
-   */
-  jobStore?: JobStore;
   /** Optional protection limits (all off by default). */
   limits?: LimitsConfig;
 }
-
-// ─────────────────────────────────────────────────
-//  Async Jobs (mode: "async") — live view in this process, persisted via JobStore
-// ─────────────────────────────────────────────────
-
-interface AsyncJob<TOutput = any> {
-  runId: string;
-  status: "working" | "completed" | "failed";
-  output?: TOutput;
-  error?: StructuredError;
-  telemetry?: TelemetryData;
-  durationMs?: number;
-  createdAt: number;
-  /** Records live stream.step/progress/activity events for the poll endpoint */
-  stream: BufferedStream;
-  heartbeat?: NodeJS.Timeout;
-}
-
-/** A "working" job that no live process has touched for STALE_JOB_MS belongs to a dead process. */
-const HEARTBEAT_MS = 5_000;
-const STALE_JOB_MS = 20_000;
 
 // ─────────────────────────────────────────────────
 //  CatelogAgent Class
@@ -129,19 +92,18 @@ export class CatelogAgent<TInput = any, TOutput = any> {
   public readonly id: string;
   public readonly name: string;
   public readonly version: string;
-  public readonly mode: ExecutionMode;
   public readonly capabilities: AgentCapabilities;
   public readonly security: SecurityManager;
   private readonly config: CatelogAgentConfig<TInput, TOutput>;
   private readonly maxTimeoutMs: number;
   private readonly startTime: number;
   private readonly telemetryReporter: TelemetryReporter;
-  private readonly jobStore: JobStore;
   private readonly limits: LimitGuard;
-  /** Async jobs running in THIS process. */
-  private readonly liveJobs = new Map<string, AsyncJob>();
-  /** Abort handles for every in-flight run (sync + async), used when draining. */
+  /** Abort handles for every in-flight run, used by stop(), kill() and draining. */
   private readonly activeRuns = new Map<string, AbortController>();
+  /** Why a run was stopped on purpose (so it reports TASK_CANCELED with that reason). */
+  private readonly stopReasons = new Map<string, string>();
+  private killed: { reason: string; at: number } | null = null;
   private draining = false;
   private idleWaiters: Array<() => void> = [];
 
@@ -159,11 +121,9 @@ export class CatelogAgent<TInput = any, TOutput = any> {
     this.name = config.name;
     this.id = config.id || slugify(config.name);
     this.version = config.version || "1.0.0";
-    this.mode = config.mode || "sync";
     this.capabilities = {
       streaming: true,
       delta_stream: true,
-      execution_modes: [this.mode],
       ...config.capabilities,
       // Derived from maxTimeoutMinute so the advertised limit is always the enforced one
       max_timeout_seconds: Math.ceil(this.maxTimeoutMs / 1000),
@@ -174,7 +134,6 @@ export class CatelogAgent<TInput = any, TOutput = any> {
     });
     this.startTime = Date.now();
     this.telemetryReporter = new TelemetryReporter(config.telemetry);
-    this.jobStore = config.jobStore ?? new MemoryJobStore();
     this.limits = new LimitGuard(config.limits);
   }
 
@@ -230,8 +189,10 @@ export class CatelogAgent<TInput = any, TOutput = any> {
    * Starts a standalone Node HTTP server running the Catelog MAPS protocol endpoints:
    * - `GET  /health` - Liveness probe & capabilities
    * - `GET  /schema` - Manifest & input/output schemas
-   * - `POST /execute` - Synchronous or SSE streaming execution
-   * - `GET  /tasks/:id` - Async polling status
+   * - `POST /execute` - Run the agent (SSE stream, or plain JSON if the caller does not ask for SSE)
+   * - `POST /stop`    - Stop one running task (owner only)
+   * - `POST /kill`    - Kill switch on: stop everything, refuse new runs (owner only)
+   * - `POST /revive`  - Kill switch off (owner only)
    *
    * @param portOrOptions Port number (e.g., 3000) or server options object
    * @returns Running Node.js `http.Server` instance
@@ -315,10 +276,9 @@ export class CatelogAgent<TInput = any, TOutput = any> {
         return;
       }
 
-      // Async job polling: GET /tasks/:id
-      if (pathname.startsWith("/tasks/") && method === "GET") {
-        const jobId = pathname.slice(7); // Remove "/tasks/"
-        await this.handleTaskPoll(res, jobId, url.searchParams.get("since"));
+      // Owner controls: stop one run, kill switch on/off
+      if (method === "POST" && (pathname === "/stop" || pathname === "/kill" || pathname === "/revive")) {
+        await this.handleControl(req, res, pathname.slice(1) as "stop" | "kill" | "revive");
         return;
       }
 
@@ -336,6 +296,13 @@ export class CatelogAgent<TInput = any, TOutput = any> {
   // ─────────────────────────────────────────────
 
   private async handleExecute(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (this.killed) {
+      this.writeJson(res, 503, {
+        error: { code: "AGENT_KILLED", message: this.killed.reason, retryable: false },
+      });
+      return;
+    }
+
     if (this.draining) {
       res.setHeader("Retry-After", "5");
       this.writeJson(res, 503, {
@@ -433,20 +400,29 @@ export class CatelogAgent<TInput = any, TOutput = any> {
 
     this.security.markRunStarted(runId);
 
-    // ── Execution Mode Dispatch ──
-    if (this.mode === "async") {
-      await this.executeAsync(runId, validatedInput, payload, inputBytes, res);
-    } else {
-      // sync & conversational both stream via SSE or batch JSON
-      await this.executeSyncOrConversational(runId, validatedInput, payload, inputBytes, req, res);
+    const startTs = Date.now();
+    const acceptsSse = req.headers.accept?.includes("text/event-stream") ?? true;
+    const abortController = new AbortController();
+    this.activeRuns.set(runId, abortController);
+    try {
+      if (acceptsSse) {
+        await this.executeWithSSE(runId, validatedInput, payload, inputBytes, startTs, res, abortController);
+      } else {
+        await this.executeWithJSON(runId, validatedInput, payload, inputBytes, startTs, res, abortController);
+      }
+    } finally {
+      this.activeRuns.delete(runId);
+      this.stopReasons.delete(runId);
     }
   }
 
-  // ── Deadline enforcement (all modes) ──
+  // ── Deadline + stop enforcement ──
 
   /**
-   * Runs the agent's `execute` and rejects with `ExecutionTimeoutError` once
-   * `min(maxTimeoutMinute, caller deadline_ms)` elapses.
+   * Runs the agent's `execute` and ends it as soon as any of these happens:
+   * - `min(maxTimeoutMinute, caller deadline_ms)` elapses → `ExecutionTimeoutError`
+   * - `stop(runId)` / `kill()` is called → `RunStoppedError`
+   * - the client disconnects or the server shuts down
    *
    * The race guarantees the run ends on time even if the agent ignores `ctx.signal`.
    * The signal is still aborted so well-behaved agents stop their work; code that
@@ -471,153 +447,35 @@ export class CatelogAgent<TInput = any, TOutput = any> {
       }, limitMs);
     });
 
-    // If the timeout wins, the agent's own promise may reject later; don't let that go unhandled.
+    const signal = abortController.signal;
+    let onAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal.reason ?? new Error("CLIENT_DISCONNECTED"));
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    });
+    aborted.catch(() => {});
+
+    // If another branch wins, the agent's own promise may reject later; don't let that go unhandled.
     const running = Promise.resolve().then(() => runWithTracker(ctx, () => this.config.execute(ctx)));
     running.catch(() => {});
 
     try {
-      return await Promise.race([running, timeout]);
+      return await Promise.race([running, timeout, aborted]);
     } finally {
       if (timer) clearTimeout(timer);
+      if (onAbort) signal.removeEventListener("abort", onAbort);
     }
   }
 
-  // ── Async Mode: Return 202 immediately, run in background ──
-
-  private async executeAsync(
-    runId: string,
-    input: TInput,
-    payload: ExecuteRequest<TInput>,
-    inputBytes: number,
-    res: ServerResponse,
-  ): Promise<void> {
-    // Records stream.step()/progress()/activity() so GET /tasks/:id can return live events
-    const bufferedStream = new BufferedStream();
-    const job: AsyncJob = {
-      runId,
-      status: "working",
-      createdAt: Date.now(),
-      stream: bufferedStream,
-    };
-    this.liveJobs.set(runId, job);
-    const abortController = new AbortController();
-    this.activeRuns.set(runId, abortController);
-
-    // Persist before acknowledging, so a 202 always has a pollable record
-    await this.persistJob(job);
-    job.heartbeat = setInterval(() => void this.persistJob(job), HEARTBEAT_MS);
-    job.heartbeat.unref();
-
-    // Respond immediately with 202
-    this.writeJson(res, 202, {
-      run_id: runId,
-      status: "working",
-      poll_url: `/tasks/${runId}`,
-    });
-
-    // Execute in background (fire-and-forget from HTTP perspective)
-    const startTs = Date.now();
-
-    let telemetryCollector: ReturnType<typeof buildExecutionContext<TInput>>["telemetryCollector"] | undefined;
-    try {
-      const built = buildExecutionContext({
-        runId,
-        input,
-        stream: bufferedStream,
-        signal: abortController.signal,
-        metadata: payload.metadata,
-        deadlineMs: payload.deadline_ms,
-        resumeToken: payload.resume_token,
-        inputBytes,
-      });
-      const { ctx } = built;
-      telemetryCollector = built.telemetryCollector;
-
-      const rawResult = await this.executeWithDeadline(ctx, abortController, payload.deadline_ms);
-      const durationMs = Date.now() - startTs;
-      const result = this.normalizeExecuteResult<TOutput>(rawResult);
-
-      if (job.status === "working") {
-        job.status = "completed";
-        job.output = result.output;
-        job.durationMs = durationMs;
-        const outputBytes = JSON.stringify(result.output ?? {}).length;
-        job.telemetry = telemetryCollector.finalize({
-          ...result.telemetry,
-          duration_ms: durationMs,
-          output_bytes: outputBytes,
-          chunks_streamed: bufferedStream.chunksStreamed,
-        });
-      }
-    } catch (err) {
-      if (job.status === "working") {
-        job.status = "failed";
-        job.error = normalizeError(err);
-        job.durationMs = Date.now() - startTs;
-        job.telemetry = telemetryCollector?.finalize({ duration_ms: job.durationMs });
-      }
-    } finally {
-      if (job.heartbeat) clearInterval(job.heartbeat);
-      this.security.markRunCompleted(runId);
-      this.activeRuns.delete(runId);
-      await this.persistJob(job);
-      this.liveJobs.delete(runId);
-    }
+  /** True when the run ended because someone called stop()/kill() (or the client left), not a timeout. */
+  private wasCanceled(abortController: AbortController, err: unknown): boolean {
+    return abortController.signal.aborted && !(err instanceof ExecutionTimeoutError);
   }
 
-  /** Snapshot a live job into its serializable form (also used for polling in-process jobs). */
-  private toStoredJob(job: AsyncJob): StoredJob {
-    return {
-      runId: job.runId,
-      status: job.status,
-      output: job.output,
-      error: job.error,
-      telemetry: job.telemetry,
-      durationMs: job.durationMs,
-      createdAt: job.createdAt,
-      updatedAt: Date.now(),
-      events: job.stream.getEventsSince(0),
-      currentStep: job.stream.currentStep,
-      progressPct: job.stream.progressPct,
-      lastSeq: job.stream.lastSeq,
-    };
-  }
-
-  /** Best-effort write: a store outage must never crash or fail a running agent. */
-  private async persistJob(job: AsyncJob): Promise<void> {
-    try {
-      await this.jobStore.set(this.toStoredJob(job));
-    } catch (err) {
-      console.error(`[catelog] jobStore.set failed for ${job.runId}:`, err);
-    }
-  }
-
-  // ── Sync / Conversational Mode ──
-
-  private async executeSyncOrConversational(
-    runId: string,
-    input: TInput,
-    payload: ExecuteRequest<TInput>,
-    inputBytes: number,
-    req: IncomingMessage,
-    res: ServerResponse,
-  ): Promise<void> {
-    const startTs = Date.now();
-    const acceptsSse = req.headers.accept?.includes("text/event-stream") ?? true;
-
-    // Abort controller for deadline / disconnect (the deadline itself is enforced in executeWithDeadline)
-    const abortController = new AbortController();
-
-    this.activeRuns.set(runId, abortController);
-    try {
-      if (acceptsSse) {
-        await this.executeWithSSE(runId, input, payload, inputBytes, startTs, res, abortController);
-      } else {
-        await this.executeWithJSON(runId, input, payload, inputBytes, startTs, res, abortController);
-      }
-    } finally {
-      this.activeRuns.delete(runId);
-    }
+  private cancelMessage(runId: string, err: unknown): string {
+    if (err instanceof RunStoppedError) return err.message;
+    return this.stopReasons.get(runId) ?? "Execution was canceled";
   }
 
   // ── SSE Streaming Execution ──
@@ -631,10 +489,6 @@ export class CatelogAgent<TInput = any, TOutput = any> {
       onClientDisconnect: () => abortController.abort(new Error("CLIENT_DISCONNECTED")),
     });
 
-    sseWriter.signal.addEventListener("abort", () => {
-      abortController.abort(sseWriter.signal.reason);
-    });
-
     // Emit initial working status
     sseWriter.sendTaskStatus("working");
 
@@ -645,7 +499,6 @@ export class CatelogAgent<TInput = any, TOutput = any> {
       signal: abortController.signal,
       metadata: payload.metadata,
       deadlineMs: payload.deadline_ms,
-      resumeToken: payload.resume_token,
       inputBytes,
     });
 
@@ -653,18 +506,8 @@ export class CatelogAgent<TInput = any, TOutput = any> {
       const rawResult = await this.executeWithDeadline(ctx, abortController, payload.deadline_ms);
       const durationMs = Date.now() - startTs;
 
-      // Check if result is a needInput request
-      if (this.isNeedInputResult(rawResult)) {
-        const needInput = rawResult as NeedInputResult;
-        const resumeToken = `resume_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
-        sseWriter.sendTaskInputRequired(needInput.prompt, resumeToken, needInput.schema);
-        this.reportTelemetry(runId, "input-required", telemetryCollector.finalize(), durationMs);
-        this.security.markRunCompleted(runId);
-        return;
-      }
-
       const result = this.normalizeExecuteResult<TOutput>(rawResult);
-      const outputBytes = JSON.stringify(result.output).length;
+      const outputBytes = JSON.stringify(result.output ?? null).length;
       const telemetry = telemetryCollector.finalize({
         ...result.telemetry,
         duration_ms: durationMs,
@@ -672,9 +515,6 @@ export class CatelogAgent<TInput = any, TOutput = any> {
         chunks_streamed: sseWriter.chunksStreamed,
       });
 
-      if (!res.headersSent) {
-        res.setHeader("X-Catelog-Duration-Ms", String(durationMs));
-      }
       sseWriter.sendTaskCompleted(result.output, durationMs, telemetry);
       this.reportTelemetry(runId, "completed", telemetry, durationMs);
     } catch (err) {
@@ -682,8 +522,8 @@ export class CatelogAgent<TInput = any, TOutput = any> {
 
       // Failed runs still spent tokens, so they carry whatever usage was captured
       const failedTelemetry = telemetryCollector.finalize({ duration_ms: durationMs });
-      if (abortController.signal.aborted && !(err instanceof ExecutionTimeoutError)) {
-        sseWriter.sendTaskCanceled(durationMs, failedTelemetry);
+      if (this.wasCanceled(abortController, err)) {
+        sseWriter.sendTaskCanceled(durationMs, failedTelemetry, this.cancelMessage(runId, err));
         this.reportTelemetry(runId, "canceled", failedTelemetry, durationMs);
       } else {
         const error = normalizeError(err);
@@ -695,7 +535,7 @@ export class CatelogAgent<TInput = any, TOutput = any> {
     }
   }
 
-  // ── Batch JSON Execution ──
+  // ── Plain JSON Execution (client did not ask for text/event-stream) ──
 
   private async executeWithJSON(
     runId: string, input: TInput, payload: ExecuteRequest<TInput>,
@@ -711,7 +551,6 @@ export class CatelogAgent<TInput = any, TOutput = any> {
       signal: abortController.signal,
       metadata: payload.metadata,
       deadlineMs: payload.deadline_ms,
-      resumeToken: payload.resume_token,
       inputBytes,
     });
 
@@ -719,24 +558,8 @@ export class CatelogAgent<TInput = any, TOutput = any> {
       const rawResult = await this.executeWithDeadline(ctx, abortController, payload.deadline_ms);
       const durationMs = Date.now() - startTs;
 
-      // Check needInput
-      if (this.isNeedInputResult(rawResult)) {
-        const needInput = rawResult as NeedInputResult;
-        const resumeToken = `resume_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
-        this.security.markRunCompleted(runId);
-        this.writeJson(res, 200, {
-          run_id: runId,
-          status: "input-required",
-          duration_ms: durationMs,
-          prompt: needInput.prompt,
-          input_schema: needInput.schema,
-          resume_token: resumeToken,
-        });
-        return;
-      }
-
       const result = this.normalizeExecuteResult<TOutput>(rawResult);
-      const outputBytes = JSON.stringify(result.output).length;
+      const outputBytes = JSON.stringify(result.output ?? null).length;
       const telemetry = telemetryCollector.finalize({
         ...result.telemetry,
         duration_ms: durationMs,
@@ -759,104 +582,145 @@ export class CatelogAgent<TInput = any, TOutput = any> {
       const durationMs = Date.now() - startTs;
       this.security.markRunCompleted(runId);
 
-      const error = normalizeError(err);
+      const canceled = this.wasCanceled(abortController, err);
+      const error = canceled
+        ? { code: "TASK_CANCELED", message: this.cancelMessage(runId, err), retryable: false }
+        : normalizeError(err);
+      const failedTelemetry = telemetryCollector.finalize({ duration_ms: durationMs });
       const response: ExecuteResponse<TOutput> = {
         run_id: runId,
-        status: abortController.signal.aborted && !(err instanceof ExecutionTimeoutError) ? "canceled" : "failed",
+        status: canceled ? "canceled" : "failed",
         duration_ms: durationMs,
         error,
-        telemetry: telemetryCollector.finalize({ duration_ms: durationMs }),
+        telemetry: failedTelemetry,
       };
       this.writeJson(res, 200, response);
+      this.reportTelemetry(runId, canceled ? "canceled" : "failed", failedTelemetry, durationMs);
     }
   }
 
-  // ── Async Job Polling ──
+  // ─────────────────────────────────────────────
+  //  Stop + Kill switch
+  // ─────────────────────────────────────────────
+
+  /** IDs of the runs currently executing in this process. */
+  public get activeRunIds(): string[] {
+    return [...this.activeRuns.keys()];
+  }
+
+  /** True while the kill switch is on: every `/execute` is refused with 503 `AGENT_KILLED`. */
+  public get isKilled(): boolean {
+    return this.killed !== null;
+  }
 
   /**
-   * Optional live fields appended to every poll response.
-   * Purely additive — existing clients ignore the extra keys.
+   * Stops ONE running task. Its `ctx.signal` aborts, the buyer receives `task.failed`
+   * with code `TASK_CANCELED`, and the run ends even if your code ignores the signal.
+   *
+   * @returns `true` if the run was active and has been stopped, `false` if it is unknown or already finished.
    */
-  private buildLiveFields(job: StoredJob, sinceParam: string | null): TaskPollLiveFields {
-    const since = Number.parseInt(sinceParam ?? "", 10);
-    const cursor = Number.isFinite(since) ? since : 0;
-    const events = job.events ?? [];
-    return {
-      current_step: job.currentStep,
-      progress_pct: job.progressPct,
-      events: cursor > 0 ? events.filter((e) => e.seq > cursor) : events,
-      last_seq: job.lastSeq ?? 0,
-    };
+  public stop(runId: string, reason = "Stopped by the agent owner"): boolean {
+    const controller = this.activeRuns.get(runId);
+    if (!controller || controller.signal.aborted) return false;
+    this.stopReasons.set(runId, reason);
+    controller.abort(new RunStoppedError(reason));
+    return true;
   }
 
-  /** Live job from this process, else the store. A "working" job whose owner stopped heartbeating is failed. */
-  private async resolveJob(jobId: string): Promise<StoredJob | undefined> {
-    const live = this.liveJobs.get(jobId);
-    if (live) return this.toStoredJob(live);
+  /** Stops every running task but keeps accepting new ones. @returns the run IDs that were stopped. */
+  public stopAll(reason = "Stopped by the agent owner"): string[] {
+    const stopped: string[] = [];
+    for (const runId of [...this.activeRuns.keys()]) {
+      if (this.stop(runId, reason)) stopped.push(runId);
+    }
+    return stopped;
+  }
 
-    let job: StoredJob | undefined;
+  /**
+   * KILL SWITCH. Immediately stops every running task AND refuses all new `/execute`
+   * calls with 503 `AGENT_KILLED` until `revive()` is called. `/health` and `/schema` stay up.
+   *
+   * Use it when an agent misbehaves, burns money, or a key is compromised.
+   * @returns the run IDs that were stopped.
+   */
+  public kill(reason = "Agent disabled by its owner"): string[] {
+    this.killed = { reason, at: Date.now() };
+    return this.stopAll(reason);
+  }
+
+  /** Turns the kill switch off so the agent accepts new runs again. */
+  public revive(): void {
+    this.killed = null;
+  }
+
+  private async handleControl(req: IncomingMessage, res: ServerResponse, action: "stop" | "kill" | "revive"): Promise<void> {
+    let rawBody: Buffer;
     try {
-      job = await this.jobStore.get(jobId);
+      rawBody = await readBody(req, 16 * 1024);
     } catch (err) {
-      console.error(`[catelog] jobStore.get failed for ${jobId}:`, err);
-      return undefined;
-    }
-    if (job && job.status === "working" && Date.now() - job.updatedAt > STALE_JOB_MS) {
-      job = {
-        ...job,
-        status: "failed",
-        durationMs: job.updatedAt - job.createdAt,
-        error: {
-          code: "TASK_INTERRUPTED",
-          message: "The agent restarted while this task was running. Submit it again.",
-          retryable: true,
-        },
-      };
-      try {
-        await this.jobStore.set(job);
-      } catch {
-        // read path stays usable even if the write-back fails
+      if (err instanceof BodyTooLargeError) {
+        this.writeJson(res, 413, { error: { code: "PAYLOAD_TOO_LARGE", message: err.message, retryable: false } });
+        return;
       }
+      throw err;
     }
-    return job;
-  }
 
-  private async handleTaskPoll(res: ServerResponse, jobId: string, sinceParam: string | null = null): Promise<void> {
-    const job = await this.resolveJob(jobId);
-    if (!job) {
-      this.writeJson(res, 404, {
-        error: { code: "NOT_FOUND", message: `No task found: ${jobId}`, retryable: false },
+    // Owner-only: HMAC from the Catelog gateway, the secret key, or dev mode. Public keys and test tokens cannot.
+    try {
+      const auth = this.security.authenticateRequest({
+        method: req.method || "POST",
+        path: req.url || `/${action}`,
+        headers: req.headers as Record<string, string | string[] | undefined>,
+        rawBody,
+      });
+      if (auth.authMode !== "hmac" && auth.authMode !== "bearer" && auth.authMode !== "dev") {
+        this.writeJson(res, 403, {
+          error: { code: "AUTH_FORBIDDEN", message: `${action} requires the secret key or a signed gateway request`, retryable: false },
+        });
+        return;
+      }
+    } catch (err) {
+      if (err instanceof SecurityVerificationError) {
+        this.writeJson(res, err.statusCode, { error: { code: err.code, message: err.message, retryable: false } });
+        return;
+      }
+      throw err;
+    }
+
+    let body: { run_id?: unknown; reason?: unknown } = {};
+    try {
+      if (rawBody.length > 0) body = JSON.parse(rawBody.toString("utf8"));
+    } catch {
+      this.writeJson(res, 400, { error: { code: "INVALID_INPUT", message: "Malformed JSON body", retryable: false } });
+      return;
+    }
+    const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim().slice(0, 300) : undefined;
+
+    if (action === "stop") {
+      const runId = typeof body.run_id === "string" ? body.run_id : "";
+      if (!runId) {
+        this.writeJson(res, 400, { error: { code: "INVALID_INPUT", message: "run_id is required", retryable: false } });
+        return;
+      }
+      const stopped = this.stop(runId, reason);
+      const response: StopResponse = { run_id: runId, stopped };
+      this.writeJson(res, stopped ? 200 : 404, stopped ? response : {
+        ...response,
+        error: { code: "NOT_FOUND", message: `No active run: ${runId}`, retryable: false },
       });
       return;
     }
 
-    const live = this.buildLiveFields(job, sinceParam);
-
-    if (job.status === "working") {
-      this.writeJson(res, 200, {
-        run_id: job.runId,
-        status: "working",
-        elapsed_ms: Date.now() - job.createdAt,
-        ...live,
-      });
-    } else if (job.status === "completed") {
-      this.writeJson(res, 200, {
-        run_id: job.runId,
-        status: "completed",
-        duration_ms: job.durationMs,
-        output: job.output,
-        telemetry: job.telemetry,
-        ...live,
-      });
-    } else {
-      this.writeJson(res, 200, {
-        run_id: job.runId,
-        status: "failed",
-        duration_ms: job.durationMs,
-        error: job.error,
-        ...live,
-      });
+    if (action === "kill") {
+      const stopped = this.kill(reason);
+      const response: KillResponse = { killed: true, stopped_runs: stopped };
+      this.writeJson(res, 200, response);
+      return;
     }
+
+    this.revive();
+    const response: KillResponse = { killed: false, stopped_runs: [] };
+    this.writeJson(res, 200, response);
   }
 
   // ── Graceful Shutdown ──
@@ -868,7 +732,7 @@ export class CatelogAgent<TInput = any, TOutput = any> {
 
   /**
    * Stops accepting new runs, waits for in-flight runs to finish, then aborts any
-   * stragglers after `timeoutMs` and closes the job store. Safe to call more than once.
+   * stragglers after `timeoutMs`. Safe to call more than once.
    *
    * @param timeoutMs How long to let running tasks finish (default: 25s)
    */
@@ -886,27 +750,9 @@ export class CatelogAgent<TInput = any, TOutput = any> {
       });
     }
 
-    // Anything still running ran out of time: tell the work to stop and record why.
-    for (const [runId, controller] of this.activeRuns) {
-      const job = this.liveJobs.get(runId);
-      if (job && job.status === "working") {
-        job.status = "failed";
-        job.error = {
-          code: "TASK_INTERRUPTED",
-          message: "The agent shut down before this task finished. Submit it again.",
-          retryable: true,
-        };
-        job.durationMs = Date.now() - job.createdAt;
-        if (job.heartbeat) clearInterval(job.heartbeat);
-        await this.persistJob(job);
-      }
+    // Anything still running ran out of time: tell the work to stop.
+    for (const controller of this.activeRuns.values()) {
       controller.abort(new Error("SERVER_SHUTDOWN"));
-    }
-
-    try {
-      await this.jobStore.close?.();
-    } catch (err) {
-      console.error("[catelog] jobStore.close failed:", err);
     }
   }
 
@@ -932,10 +778,6 @@ export class CatelogAgent<TInput = any, TOutput = any> {
     }
     // The developer just returned a plain object — that IS the output
     return { output: raw as T };
-  }
-
-  private isNeedInputResult(value: any): value is NeedInputResult {
-    return value && typeof value === "object" && value[Symbol.for("catelog.needInput")] === true;
   }
 
   private reportTelemetry(runId: string, status: string, telemetry: TelemetryData, durationMs: number): void {
@@ -969,7 +811,7 @@ export class CatelogAgent<TInput = any, TOutput = any> {
  *
  * Developers define the agent metadata, schemas, and a single `execute` function.
  * The SDK automatically provides:
- * - Built-in HTTP router (`/health`, `/schema`, `/execute`, `/tasks/:id`)
+ * - Built-in HTTP router (`/health`, `/schema`, `/execute`, `/stop`, `/kill`, `/revive`)
  * - Dual-mode security (Bearer API key + HMAC-SHA256 signatures)
  * - Real-time SSE streaming (`task.progress`, `task.delta`, `task.activity`)
  * - Schema validation via Zod or JSON Schema
@@ -1036,6 +878,17 @@ class ExecutionTimeoutError extends Error {
   }
 }
 
+/** Thrown into a run when `stop()` / `kill()` ends it on purpose. */
+class RunStoppedError extends Error {
+  readonly code = "TASK_CANCELED";
+  readonly retryable = false;
+
+  constructor(reason: string) {
+    super(reason);
+    this.name = "RunStoppedError";
+  }
+}
+
 function slugify(text: string): string {
   return text
     .toLowerCase()
@@ -1052,6 +905,9 @@ function normalizeError(err: unknown, defaultCode = "INTERNAL_CRASH"): Structure
     }
     if (err.message === "SERVER_SHUTDOWN") {
       return { code: "TASK_INTERRUPTED", message: "Agent is shutting down", retryable: true };
+    }
+    if (err instanceof RunStoppedError) {
+      return { code: "TASK_CANCELED", message: err.message, retryable: false };
     }
     if (err.message === "CLIENT_DISCONNECTED") {
       return { code: "TASK_CANCELED", message: "Client disconnected", retryable: false };

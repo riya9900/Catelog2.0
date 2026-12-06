@@ -17,7 +17,11 @@ async function main() {
       stream.progress(40, "forty");
       stream.step("relabel"); // must stay 40
       stream.progress(70, "seventy");
-      stream.step("relabel again"); // must stay 70
+      stream.progress(30, "backwards"); // clamped up to 70
+      stream.progress(70, "backwards"); // duplicate of the line above -> dropped
+      stream.progress(Number.NaN, "nan"); // keeps 70
+      stream.progress(250, "huge"); // clamped to 100
+      stream.step("relabel again"); // must stay 100
       return { output: { ok: true } };
     },
   });
@@ -32,7 +36,7 @@ async function main() {
   });
   const text = await res.text();
   const percents = [...text.matchAll(/event: task\.progress\ndata: (.*)\n/g)].map((m) => JSON.parse(m[1]).percent);
-  assert(JSON.stringify(percents) === JSON.stringify([0, 40, 40, 70, 70]), `percents never go backwards: ${JSON.stringify(percents)}`);
+  assert(JSON.stringify(percents) === JSON.stringify([0, 40, 40, 70, 70, 70, 100, 100]), `percents never go backwards: ${JSON.stringify(percents)}`);
   assert(text.includes("event: task.completed"), "run completes");
   server.close();
 

@@ -97,37 +97,12 @@ createAgent({
 });
 ```
 
-### Async agent: long-running jobs
+### Stop one run, or flip the kill switch
 ```ts
-createAgent({
-  name: "Deep Researcher",
-  maxTimeoutMinute: 30,
-  mode: "async",
-  async execute({ input, log }) {
-    log.info("Starting deep research", { topic: input.topic });
-    const report = await longRunningResearch(input.topic);
-    return { output: { report } };
-  },
-});
-// Returns 202 immediately. The marketplace polls GET /tasks/:id until done.
-```
-
-### Conversational agent: ask clarifying questions
-```ts
-createAgent({
-  name: "SQL Assistant",
-  maxTimeoutMinute: 10,
-  mode: "conversational",
-  async execute({ input, needInput }) {
-    if (!input.table) {
-      return needInput({
-        prompt: "Which table would you like to query?",
-        schema: { type: "string", enum: await getTables() },
-      });
-    }
-    return { output: { rows: await query(input.table) } };
-  },
-});
+agent.stop(runId, "customer asked");   // that run ends with TASK_CANCELED
+agent.kill("budget reached");          // stop everything + refuse new runs (503 AGENT_KILLED)
+agent.revive();                        // accept runs again
+// or over HTTP with your secret key: POST /stop {run_id} · POST /kill · POST /revive
 ```
 
 ---
@@ -139,12 +114,10 @@ createAgent({
 | `name` | yes | Shown on the marketplace; the page address is made from it |
 | `maxTimeoutMinute` | yes | Hard limit per run, fractions allowed (`0.5` = 30 s) |
 | `execute` | yes | Your agent. Return a value to finish, throw to fail |
-| `mode` | no | `"sync"` (default), `"async"` or `"conversational"` |
 | `version` | no | Default `"1.0.0"` |
 | `id` | no | Default: slug of `name` |
 | `inputSchema` / `outputSchema` | no | Zod or JSON Schema; drives the marketplace input form |
 | `secretKey` / `publicKey` | no | Default: `CATELOG_SECRET_KEY` / `CATELOG_PUBLIC_KEY` |
-| `jobStore` | no | Async result storage (memory, Redis, SQLite or your own) |
 | `limits` | no | `maxConcurrent`, `maxBodyBytes`, `rateLimit`, `trustProxy` |
 | `telemetry` | no | `{ endpoint?, disabled? }` |
 
@@ -204,13 +177,11 @@ return pipeAsyncIterableStream(myStream, stream);
 All optional.
 
 ```ts
-import { createAgent, RedisJobStore } from "catelog";
+import { createAgent } from "catelog";
 
 createAgent({
   name: "Deep Researcher",
   maxTimeoutMinute: 30,
-  mode: "async",
-  jobStore: new RedisJobStore(redisClient),   // or SqliteJobStore({ path }) / your own JobStore
   limits: {
     maxConcurrent: 10,                         // 429 SERVER_BUSY over the cap
     maxBodyBytes: 1_000_000,                   // 413 PAYLOAD_TOO_LARGE
@@ -220,7 +191,7 @@ createAgent({
 }).listen({ port: 3000, shutdownTimeoutMs: 25_000 });
 ```
 
-- **Job stores** keep async results across restarts (default: in memory). A job that was running when the process died is reported as `TASK_INTERRUPTED` (retryable).
+- **Stop and kill switch** are owner-only: `agent.stop()`, `agent.kill()`, or `POST /stop`, `/kill`, `/revive` with your secret key.
 - **Limits** are off unless you set them.
 - **Graceful shutdown** is automatic: on SIGTERM/SIGINT the agent refuses new runs (503), lets running tasks finish, then exits.
 
@@ -245,7 +216,8 @@ npx catelog --help
 | `/health` | `GET` | Liveness probe, used by the marketplace during registration |
 | `/schema` | `GET` | Agent manifest: id, name, version, limits and input/output JSON Schemas |
 | `/execute` | `POST` | Authenticated execution: SSE streaming or JSON batch |
-| `/tasks/:id` | `GET` | Poll async job status *(async mode only)* |
+| `/stop` | `POST` | Stop one run, owner only |
+| `/kill` · `/revive` | `POST` | Kill switch on / off, owner only |
 
 ---
 

@@ -8,8 +8,9 @@
 | :--- | :--- |
 | `GET /health` | Liveness probe, used when you register the agent |
 | `GET /schema` | Manifest + input/output JSON Schemas (builds the buyer's form) |
-| `POST /execute` | Runs the agent, via SSE stream or JSON |
-| `GET /tasks/:id` | Polls a background job (`mode: "async"` only) |
+| `POST /execute` | Runs the agent: a live SSE stream (default) or one JSON response |
+| `POST /stop` | Stops one running task (owner only) |
+| `POST /kill` · `POST /revive` | Kill switch on / off (owner only) |
 
 Requires **Node.js 18+**. Works with `import` (ESM) and `require` (CommonJS).
 
@@ -91,7 +92,7 @@ import { agent } from "./my-agent.js";
 const app = express();
 app.get("/", (_req, res) => res.send("my existing app"));
 
-app.use("/agent", (req, res) => agent.handleRequest(req, res));   // /agent/health, /agent/schema, /agent/execute, /agent/tasks/:id
+app.use("/agent", (req, res) => agent.handleRequest(req, res));   // /agent/health, /agent/schema, /agent/execute, /agent/stop, /agent/kill
 app.use(express.json());                                           // your own body parser goes AFTER the mount
 
 app.listen(3000);
@@ -111,8 +112,8 @@ Everything you call on `stream` inside `execute()` becomes a **Server-Sent Event
 
 | You call | SSE event sent | Use it for |
 | :--- | :--- | :--- |
-| `stream.progress(percent, message?)` | `task.progress` | Progress bar + status text (0–100) |
-| `stream.step(label)` | `task.progress` (keeps the last percent) | "Now doing X" labels; the bar never jumps back |
+| `stream.progress(percent, message?)` | `task.progress` | Progress bar + status text (0–100). The percent is clamped to 0–100 and **never goes backwards**; invalid numbers keep the current value; an identical repeat is dropped |
+| `stream.step(label)` | `task.progress` (same percent, new label) | "Now doing X" labels; the bar never moves (0% until your first `progress`) |
 | `stream.delta(text, type?)` | `task.delta` | Live LLM tokens. `type` = `"text"` (default) or `"json_patch"` |
 | `stream.write(text)` / `stream.chunk(text)` | `task.delta` | Aliases for `delta` |
 | `stream.activity(type, data?)` | `task.activity` | Tool calls, searches, DB queries |
@@ -160,9 +161,8 @@ event: task.completed   data: {"event":"task.completed","run_id":"run_1","durati
 | `heartbeat` | `timestamp` | No |
 | `task.completed` | `run_id`, `duration_ms`, `output`, `telemetry?` | **Yes** |
 | `task.failed` | `run_id`, `duration_ms`, `error` (`code`, `message`, `retryable`) | **Yes** |
-| `task.input_required` | `run_id`, `prompt`, `input_schema?`, `resume_token` | **Yes** (waits for input) |
 
-A cancelled run (buyer disconnects, deadline passes) ends with `task.failed` and code `TASK_CANCELED`.
+A cancelled run (buyer disconnects, `agent.stop()`, the kill switch) ends with `task.failed` and code `TASK_CANCELED`. A run that hits `maxTimeoutMinute` ends with `EXECUTION_TIMEOUT` (retryable).
 
 ### Watch the stream with curl
 
@@ -233,7 +233,6 @@ import { z } from "zod";
 export const agent = createAgent({
   maxTimeoutMinute: 5, // required: hard limit per run, in minutes
   name: "Claude Researcher",
-  mode: "async",                                   // Claude runs take 10-60s
   inputSchema: z.object({ prompt: z.string() }),
   async execute({ input, stream, signal, metric }) {
     const run = query({
@@ -296,7 +295,6 @@ import { graph } from "./my-graph.js";             // your compiled StateGraph
 export const agent = createAgent({
   maxTimeoutMinute: 5, // required: hard limit per run, in minutes
   name: "Research Graph",
-  mode: "async",
   inputSchema: z.object({ topic: z.string() }),
   async execute({ input, stream, signal }) {
     return pipeLangGraphStream(graph, { messages: [input.topic] }, stream, { signal });
@@ -313,54 +311,43 @@ export const agent = createAgent({
 
 > Adapter output shape: OpenAI/AI SDK adapters return `{ text }`; LangGraph returns the last node's output. If your `outputSchema` needs a different shape, call the framework yourself and `return { output, telemetry }`.
 
-### Events in `async` mode
-
-Async agents don't hold an SSE connection. The buyer polls instead, and the same helpers still work:
-
-```bash
-curl http://localhost:3000/tasks/<run_id>?since=<last_seq>
-```
-
-```json
-{ "run_id": "run_1", "status": "working", "elapsed_ms": 4200,
-  "current_step": "Reading 5 sources", "progress_pct": 40,
-  "events": [ { "seq": 3, "type": "progress", "percent": 40, "message": "Reading 5 sources", "timestamp": 1730000000000 } ],
-  "last_seq": 3 }
-```
-
-Pass `last_seq` back as `?since=` to receive only new events. `step`, `progress`, `activity` and `emit` events are recorded; `delta` text is **not** (it is for live SSE only), so put final text in your `output`.
-
 ---
 
-## 6. Execution modes
+## 6. Stop and kill switch
 
-| `mode` | Behaviour |
-| :--- | :--- |
-| `"sync"` (default) | Result streams back on the same connection (SSE or JSON). |
-| `"async"` | `POST /execute` returns `202` + `poll_url`; buyer polls `GET /tasks/:id`. For jobs that take minutes. |
-| `"conversational"` | `needInput(...)` pauses the task and asks the buyer a question (human-in-the-loop). |
+Two owner controls, in code and over HTTP.
+
+| Control | Code | HTTP | Effect |
+| :--- | :--- | :--- | :--- |
+| Stop one run | `agent.stop(runId, reason?)` | `POST /stop` `{ "run_id", "reason?" }` | That run's `signal` aborts and the buyer gets `task.failed` with `TASK_CANCELED`. Returns `true`/`false` (404 over HTTP if the run is not active). |
+| Stop all runs | `agent.stopAll(reason?)` | — | Stops every active run, keeps accepting new ones. |
+| **Kill switch on** | `agent.kill(reason?)` | `POST /kill` `{ "reason?" }` | Stops every active run **and** refuses all new `/execute` calls with `503 AGENT_KILLED` (not retryable). `/health` and `/schema` stay up. |
+| Kill switch off | `agent.revive()` | `POST /revive` | Accepts runs again. |
+| Inspect | `agent.isKilled`, `agent.activeRunIds` | — | Current state. |
+
+The run ends on time even if your code ignores `signal`, so a runaway loop cannot keep the buyer waiting. Still pass `signal` to your LLM and `fetch` calls so the work (and the spend) really stops.
 
 ```ts
-// Conversational: ask a question, then continue when the buyer answers
-createAgent({
-  maxTimeoutMinute: 5, // required: hard limit per run, in minutes
-  name: "SQL Assistant",
-  mode: "conversational",
-  async execute({ input, needInput, session, stream }) {
-    if (!input.table) {
-      return needInput({
-        prompt: "Which table?",
-        schema: { type: "object", properties: { table: { type: "string", enum: ["orders", "users"] } }, required: ["table"] },
-      });                                                  // → task.input_required with a resume_token
-    }
-    stream.progress(50, `Querying ${input.table}`);
-    session.set("last_table", input.table);                // kept between turns
-    return { output: { table: input.table } };
-  },
-});
+import { createAgent } from "catelog";
+
+const agent = createAgent({ name: "My Agent", maxTimeoutMinute: 5, async execute(ctx) { /* ... */ } });
+
+// from your own code: an admin route, a budget watcher, a SIGUSR2 handler...
+if (monthlySpend > BUDGET) agent.kill("Monthly budget reached");
 ```
 
-On resume the client sends `POST /execute` with the new `input` and the `resume_token` from `task.input_required`.
+```bash
+# stop one run                                   (owner key required)
+curl -X POST http://localhost:3000/stop -H "Authorization: Bearer $CATELOG_SECRET_KEY" \
+  -H "Content-Type: application/json" -d '{"run_id":"run_1","reason":"customer asked"}'
+
+curl -X POST http://localhost:3000/kill   -H "Authorization: Bearer $CATELOG_SECRET_KEY"   # kill switch ON
+curl -X POST http://localhost:3000/revive -H "Authorization: Bearer $CATELOG_SECRET_KEY"   # kill switch OFF
+```
+
+Only the **secret key**, a signed gateway request (HMAC) or local dev mode may call these. A public key or a test token gets `403 AUTH_FORBIDDEN`. For an HMAC call, sign it with a fresh `X-Marketplace-Run-Id` and put the run to stop in the body as `run_id`.
+
+The kill switch lives in memory: it resets on restart. For a switch that survives restarts, call `agent.kill()` at boot when your own flag (env var, database row) says so.
 
 ## 7. The `execute(ctx)` context
 
@@ -372,9 +359,7 @@ On resume the client sends `POST /execute` with the new `input` and the `resume_
 | `log` | `log.info/warn/error/debug(message, data?)` |
 | `metric` | `metric.count/gauge/timing(name, value)` → sent in telemetry |
 | `usage` | `usage.record({ model, provider?, tokens })` reports an LLM call to telemetry (see *Tracing and telemetry*) |
-| `runId`, `metadata`, `deadlineMs`, `resumeToken` | Run info from the marketplace |
-| `needInput(opts)` | Pause for buyer input (conversational mode) |
-| `session` | `get/set/getAll` state that persists across turns |
+| `runId`, `metadata`, `deadlineMs` | Run info from the marketplace |
 
 Custom errors: `throw Object.assign(new Error("Out of credits"), { code: "MODEL_RATE_LIMIT", retryable: true })`.
 
@@ -474,7 +459,7 @@ async execute({ input, usage, signal }) {
 
 Cost is never estimated: add `costUsd` only if the provider returned it.
 
-**Cancellation.** When the buyer disconnects or the deadline passes, `signal` aborts and `stream.isClosed()` becomes `true`. Pass `signal` to every LLM call and `fetch` (`abortSignal: signal` in the AI SDK), and check `stream.isClosed()` between steps of a long loop. The run ends with `task.failed` and code `TASK_CANCELED`.
+**Cancellation.** When the buyer disconnects, the deadline passes, or you call `stop()` / `kill()`, `signal` aborts and `stream.isClosed()` becomes `true`. Pass `signal` to every LLM call and `fetch` (`abortSignal: signal` in the AI SDK), and check `stream.isClosed()` between steps of a long loop. The run ends with `task.failed` and code `TASK_CANCELED`.
 
 ### C. OpenAI SDK, chat completions
 
@@ -629,23 +614,6 @@ Failed and timed-out runs also keep the usage they already spent.
 
 ## 8. Production options
 
-### Keep async jobs across restarts
-
-```ts
-import { createAgent, RedisJobStore, SqliteJobStore } from "catelog";
-
-createAgent({
-  maxTimeoutMinute: 5, // required: hard limit per run, in minutes
-  name: "Deep Researcher",
-  mode: "async",
-  jobStore: new RedisJobStore(redisClient),                   // ioredis or node-redis client
-  // jobStore: new SqliteJobStore({ path: "/data/jobs.db" }), // Node 22.5+, needs a persistent volume
-  async execute(ctx) { /* ... */ },
-});
-```
-
-Default is in-memory (lost on restart). With a store, finished results survive restarts. A task that was *running* when the process died is reported as `failed` with code `TASK_INTERRUPTED` (retryable) so the buyer can resubmit. You can also implement the `JobStore` interface (`get`, `set`, optional `close`) for any other database.
-
 ### Limits (all optional, off by default)
 
 ```ts
@@ -664,7 +632,7 @@ createAgent({
 
 ### Graceful shutdown
 
-`agent.listen()` handles `SIGTERM` / `SIGINT`: it stops accepting new runs (503 `SHUTTING_DOWN`), lets in-flight tasks finish, then exits. A second Ctrl+C exits immediately.
+`agent.listen()` handles `SIGTERM` / `SIGINT`: it stops accepting new runs (503 `SHUTTING_DOWN`), lets in-flight tasks finish, then aborts any that are still running after the wait and exits. A second Ctrl+C exits immediately.
 
 ```ts
 agent.listen({ port: 3000, shutdownTimeoutMs: 25_000 });   // default wait: 25s
@@ -691,9 +659,11 @@ Express under a prefix (`app.use("/agent", (req, res) => agent.handleRequest(req
 | Your frontend | Bearer public key | `Authorization: Bearer cat_pub_live_...` |
 | Local dev | none | — |
 
+`/stop`, `/kill` and `/revive` accept only the secret key, a signed gateway request or dev mode (see section 6).
+
 ## 10. Error codes
 
-`AUTH_INVALID_SIGNATURE`, `AUTH_TIMESTAMP_OUT_OF_BOUNDS`, `AUTH_REPLAY_DETECTED`, `AUTH_MISSING_KEY`, `AUTH_INVALID_KEY`, `INVALID_INPUT`, `MODEL_RATE_LIMIT`, `UPSTREAM_TIMEOUT`, `EXECUTION_TIMEOUT`, `INTERNAL_CRASH`, `TOOL_FAILURE`, `TASK_CANCELED`, `TASK_INTERRUPTED`, `RATE_LIMITED`, `SERVER_BUSY`, `SHUTTING_DOWN`, `PAYLOAD_TOO_LARGE`, `NOT_FOUND`.
+`AUTH_INVALID_SIGNATURE`, `AUTH_TIMESTAMP_OUT_OF_BOUNDS`, `AUTH_REPLAY_DETECTED`, `AUTH_MISSING_KEY`, `AUTH_INVALID_KEY`, `INVALID_INPUT`, `MODEL_RATE_LIMIT`, `UPSTREAM_TIMEOUT`, `EXECUTION_TIMEOUT`, `INTERNAL_CRASH`, `TOOL_FAILURE`, `TASK_CANCELED`, `TASK_INTERRUPTED`, `AGENT_KILLED`, `AUTH_FORBIDDEN`, `RATE_LIMITED`, `SERVER_BUSY`, `SHUTTING_DOWN`, `PAYLOAD_TOO_LARGE`, `NOT_FOUND`.
 
 Every error has the shape `{ code, message, retryable, details? }`.
 
@@ -721,20 +691,20 @@ createAgent({
   maxTimeoutMinute: 5, // required: hard limit per run, in minutes
   name: string,                         // required
   id?, version?,
-  mode?: "sync" | "async" | "conversational",
   secretKey?, publicKey?,               // default: CATELOG_SECRET_KEY / CATELOG_PUBLIC_KEY
   inputSchema?, outputSchema?,          // Zod or JSON Schema
-  maxTimeoutMinute: number,   // REQUIRED — hard per-run limit (sync, async, conversational)
   telemetry?: { endpoint?, disabled? },
-  jobStore?: JobStore,                  // async persistence
   limits?: { maxConcurrent?, maxBodyBytes?, rateLimit?, trustProxy? },
-  execute: async (ctx) => output | { output, telemetry? } | needInput(...),
+  execute: async (ctx) => output | { output, telemetry? },
 });
 
 agent.listen(port | { port, host, silent, handleSignals, shutdownTimeoutMs });
 agent.handleRequest(req, res);   // mount in your own server
 agent.shutdown(timeoutMs);       // drain + close
 agent.getHealth(); agent.getManifest();
+agent.stop(runId, reason?); agent.stopAll(reason?);   // stop runs
+agent.kill(reason?); agent.revive();                  // kill switch on / off
+agent.isKilled; agent.activeRunIds;
 ```
 
 More: `USAGE.md` (full guide) · `DECISION.md` (design decisions).

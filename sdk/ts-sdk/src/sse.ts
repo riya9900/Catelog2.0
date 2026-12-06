@@ -5,13 +5,11 @@ import type {
   TaskProgressEvent,
   TaskDeltaEvent,
   TaskActivityEvent,
-  TaskInputRequiredEvent,
   TaskCompletedEvent,
   TaskFailedEvent,
   StructuredError,
   TelemetryData,
   TaskState,
-  TaskEventRecord,
 } from "./types.js";
 
 // ─────────────────────────────────────────────────
@@ -36,6 +34,7 @@ export class SSEWriter implements AgentStream {
   private stepIndex = 0;
   /** Last percent sent, so `step()` can relabel without moving the bar backwards. */
   private lastPercent = 0;
+  private lastMessage: string | undefined;
   private deltaIndex = 0;
   private closed = false;
   private abortController: AbortController;
@@ -110,15 +109,25 @@ export class SSEWriter implements AgentStream {
     this.sendEvent("task.status", payload);
   }
 
-  /** Progress tick (0-100). Does NOT complete the task. */
+  /**
+   * Progress tick (0-100). Does NOT complete the task.
+   *
+   * Safe to call carelessly: the percent is clamped to 0-100, never moves backwards,
+   * non-numeric values keep the current percent, and an identical repeat is dropped.
+   */
   public progress(percent: number, message?: string): void {
+    if (this.closed) return;
+    const next = normalizePercent(percent, this.lastPercent);
+    const msg = clipMessage(message);
+    if (next === this.lastPercent && msg === this.lastMessage && this.stepIndex > 0) return;
+    this.lastPercent = next;
+    if (msg !== undefined) this.lastMessage = msg;
     this.stepIndex += 1;
-    this.lastPercent = Math.min(100, Math.max(0, percent));
     const payload: TaskProgressEvent = {
       event: "task.progress",
       run_id: this.runId,
       percent: this.lastPercent,
-      message,
+      message: msg,
       step: this.stepIndex,
       timestamp: Date.now(),
     };
@@ -150,7 +159,7 @@ export class SSEWriter implements AgentStream {
     this.sendEvent("task.activity", payload);
   }
 
-  /** Relabel the current step. Keeps the last percent (0 before any progress), so the bar never jumps back. */
+  /** Relabel the current step without moving the bar (0% until the first `progress()`). */
   public step(label: string): void {
     this.progress(this.lastPercent, label);
   }
@@ -198,23 +207,9 @@ export class SSEWriter implements AgentStream {
     this.close();
   }
 
-  public sendTaskInputRequired(prompt: string, resumeToken: string, inputSchema?: Record<string, unknown>): void {
-    if (this.closed) return;
-    const payload: TaskInputRequiredEvent = {
-      event: "task.input_required",
-      run_id: this.runId,
-      prompt,
-      input_schema: inputSchema,
-      resume_token: resumeToken,
-      timestamp: Date.now(),
-    };
-    this.sendEvent("task.input_required", payload);
-    this.close();
-  }
-
-  public sendTaskCanceled(durationMs: number, telemetry?: TelemetryData): void {
+  public sendTaskCanceled(durationMs: number, telemetry?: TelemetryData, message = "Execution was canceled"): void {
     this.sendTaskFailed(
-      { code: "TASK_CANCELED", message: "Execution was canceled", retryable: false },
+      { code: "TASK_CANCELED", message, retryable: false },
       durationMs,
       telemetry,
     );
@@ -256,7 +251,7 @@ export class SSEWriter implements AgentStream {
 }
 
 // ─────────────────────────────────────────────────
-//  NoopStream — for batch JSON (non-SSE) mode
+//  NoopStream — for plain JSON (non-SSE) requests
 // ─────────────────────────────────────────────────
 
 export class NoopStream implements AgentStream {
@@ -275,85 +270,22 @@ export class NoopStream implements AgentStream {
 }
 
 // ─────────────────────────────────────────────────
-//  BufferedStream — async mode: record live events for GET /tasks/:id
+//  Helpers
 // ─────────────────────────────────────────────────
 
 const MAX_MESSAGE_CHARS = 500;
 
-/**
- * Drop-in replacement for NoopStream used by `mode: "async"`.
- * Every `step` / `progress` / `activity` / `emit` call is recorded in a
- * bounded ring buffer so the poll endpoint can return them while the job runs.
- *
- * Text deltas are NOT buffered (they would flood the buffer at token rate);
- * they are only counted, exactly like NoopStream.
- */
-export class BufferedStream implements AgentStream {
-  public chunksStreamed = 0;
-  public currentStep?: string;
-  public progressPct?: number;
+function clipMessage(message?: string): string | undefined {
+  if (message === undefined || message === null) return undefined;
+  const text = String(message).trim();
+  if (!text) return undefined;
+  return text.length > MAX_MESSAGE_CHARS ? `${text.slice(0, MAX_MESSAGE_CHARS)}…` : text;
+}
 
-  private seq = 0;
-  private events: TaskEventRecord[] = [];
-
-  /** @param maxEvents Max events kept in memory per job (oldest are dropped first). */
-  constructor(private readonly maxEvents = 200) {}
-
-  // ── Recording ──
-
-  private push(event: Omit<TaskEventRecord, "seq" | "timestamp">): void {
-    this.seq += 1;
-    this.events.push({ seq: this.seq, timestamp: Date.now(), ...event });
-    if (this.events.length > this.maxEvents) {
-      this.events.splice(0, this.events.length - this.maxEvents);
-    }
-  }
-
-  private clip(text?: string): string | undefined {
-    if (text === undefined) return undefined;
-    return text.length > MAX_MESSAGE_CHARS ? `${text.slice(0, MAX_MESSAGE_CHARS)}…` : text;
-  }
-
-  // ── Reading (used by the poll endpoint) ──
-
-  /** Highest sequence number recorded so far (0 = nothing yet). */
-  public get lastSeq(): number {
-    return this.seq;
-  }
-
-  /** Events with `seq > since`. Omit `since` to get everything still buffered. */
-  public getEventsSince(since = 0): TaskEventRecord[] {
-    return since > 0 ? this.events.filter((e) => e.seq > since) : [...this.events];
-  }
-
-  // ── AgentStream implementation ──
-
-  progress(percent: number, message?: string): void {
-    const pct = Math.min(100, Math.max(0, percent));
-    const msg = this.clip(message);
-    this.progressPct = pct;
-    if (msg !== undefined) this.currentStep = msg;
-    this.push({ type: "progress", percent: pct, message: msg });
-  }
-
-  step(label: string): void {
-    const msg = this.clip(label);
-    if (msg !== undefined) this.currentStep = msg;
-    this.push({ type: "step", message: msg });
-  }
-
-  activity(type: string, data?: Record<string, unknown>): void {
-    this.push({ type: "activity", name: type, data });
-  }
-
-  emit(event: string, data: unknown): void {
-    this.push({ type: "event", name: event, data });
-  }
-
-  delta(_content: string, _type?: "text" | "json_patch"): void {
-    this.chunksStreamed++;
-  }
-  write(text: string): void { this.delta(text); }
-  chunk(chunk: string): void { this.delta(chunk); }
-  isClosed(): boolean { return false; }
+/** Clamp to 0-100, round to 1 decimal, never below `floor`. Non-numbers keep `floor`. */
+function normalizePercent(percent: unknown, floor: number): number {
+  const n = typeof percent === "number" ? percent : Number(percent);
+  if (!Number.isFinite(n)) return floor;
+  const clamped = Math.min(100, Math.max(0, n));
+  return Math.max(floor, Math.round(clamped * 10) / 10);
 }

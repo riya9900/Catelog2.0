@@ -91,6 +91,36 @@ function proposalIdFor(chatId: string, toolCallId: string): string {
 /** Reasoning sentences that talk about the prompt rather than the user's goal. */
 const LEAKY = /\b(developer|system (prompt|message)|(my|the) (instructions?|rules|guidelines)|i(?:'m| am| was) (told|instructed)|prompt says)\b/i;
 
+/** The chef's own tool names are never shown to the user: reasoning text says "Tool*" instead. Built on first use. */
+let toolNameRe: RegExp | undefined;
+export function maskToolNames(s: string): string {
+  toolNameRe ??= new RegExp(`\\b(?:${CHEF_TOOLS.map((t) => t.name).join("|")})\\b`, "gi");
+  return s.replace(toolNameRe, "Tool*");
+}
+
+/**
+ * Masks tool names in text that arrives in arbitrary pieces (the tool call's "plan" line streams character by
+ * character): a trailing run of word characters is held back until the next piece, so "find_ag" + "ents" is still caught.
+ */
+function toolNameMasker(out: (text: string) => void) {
+  let buf = "";
+  return {
+    push(text: string) {
+      buf += text;
+      const tail = /[A-Za-z0-9_]+$/.exec(buf);
+      const cut = tail ? buf.length - tail[0].length : buf.length;
+      if (cut > 0) {
+        out(maskToolNames(buf.slice(0, cut)));
+        buf = buf.slice(cut);
+      }
+    },
+    end() {
+      if (buf) out(maskToolNames(buf));
+      buf = "";
+    },
+  };
+}
+
 /**
  * Reasoning is streamed out sentence by sentence; a sentence about the prompt ("The developer said to call…") is
  * dropped before the user sees it. `end` flushes the last, unfinished sentence.
@@ -98,7 +128,7 @@ const LEAKY = /\b(developer|system (prompt|message)|(my|the) (instructions?|rule
 function reasoningFilter(out: (text: string) => void) {
   let buf = "";
   const pass = (s: string) => {
-    if (!LEAKY.test(s)) out(s);
+    if (!LEAKY.test(s)) out(maskToolNames(s));
   };
   return {
     push(text: string) {
@@ -410,8 +440,10 @@ const streamingModel = createMiddleware({
       let reasoningClosed = false;
       let lastPart: number | undefined;
       const thoughts = reasoningFilter((text) => emit({ t: "reasoning", id: rid, text }));
+      const planOut = toolNameMasker((text) => emit({ t: "reasoning", id: rid, text }));
       const closeReasoning = () => {
         if (reasoningStarted && !reasoningClosed) {
+          planOut.end();
           thoughts.end();
           reasoningClosed = true;
           emit({ t: "reasoning_end", id: rid, durationMs: Date.now() - reasoningStarted });
@@ -439,7 +471,7 @@ const streamingModel = createMiddleware({
             const plan = partialPlan(callArgs);
             if (plan.length > planSent) {
               if (!reasoningStarted) reasoningStarted = Date.now();
-              emit({ t: "reasoning", id: rid, text: plan.slice(planSent) });
+              planOut.push(plan.slice(planSent));
               planSent = plan.length;
             }
           }

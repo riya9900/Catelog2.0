@@ -84,6 +84,11 @@ function guarded(pool: pg.Pool): pg.Pool {
       return r;
     } catch (e) {
       if (!isConnectionError(e)) throw e;
+      // could not even connect (6s spent): trying again would only double the wait, go to the fallback now
+      if (/timeout exceeded when trying to connect|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|ENETUNREACH/i.test(String((e as { code?: string; message?: string })?.code ?? "") + " " + String((e as Error)?.message ?? ""))) {
+        breakerFail(e);
+        throw e;
+      }
       try {
         const r = await query(...args);
         breakerOk();
@@ -143,10 +148,33 @@ const FTS_EXPR = `
 /** text-embedding-3-small */
 export const EMBED_DIMS = 1536;
 
-/** Creates the extensions, table and indexes once per process (idempotent). */
-export function ensureSearchSchema(): Promise<void> {
+/**
+ * One cheap read: is everything the search needs already there (both extensions, the four columns the queries use,
+ * the five indexes)? Then the ~12 DDL statements below are skipped. Any doubt (a missing piece, an odd schema)
+ * returns false and the full idempotent DDL runs exactly as before, so this can only save work, never hide a gap.
+ */
+async function schemaIsReady(db: pg.Pool): Promise<boolean> {
+  const { rows } = await db.query(`
+    select
+      (select count(*)::int from pg_extension where extname in ('vector', 'pg_trgm')) as ext,
+      (select count(*)::int from information_schema.columns
+        where table_schema = current_schema() and table_name = 'agent_search'
+          and column_name in ('capabilities', 'task_embedding', 'fts', 'embedding')) as cols,
+      (select count(*)::int from pg_indexes
+        where schemaname = current_schema() and tablename = 'agent_search'
+          and indexname in ('agent_search_task_vec', 'agent_search_fts', 'agent_search_name_trgm', 'agent_search_tags', 'agent_search_vec')) as idx`);
+  const r = rows[0] as { ext: number; cols: number; idx: number } | undefined;
+  return !!r && r.ext === 2 && r.cols === 4 && r.idx === 5;
+}
+
+/**
+ * Makes sure the extensions, table and indexes exist, once per process. A schema that is already complete costs one
+ * query; only a missing piece runs the (idempotent) DDL. `chef:migrate` passes `force` to always run it.
+ */
+export function ensureSearchSchema(opts: { force?: boolean } = {}): Promise<void> {
   g.__searchReady ??= (async () => {
     const db = searchPool();
+    if (!opts.force && (await schemaIsReady(db))) return;
     await db.query("create extension if not exists vector");
     await db.query("create extension if not exists pg_trgm");
     await db.query(`

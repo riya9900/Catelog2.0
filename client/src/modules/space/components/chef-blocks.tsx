@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { motion } from "framer-motion";
-import { Check, Circle, ExternalLink, Layers, Star, Wrench, X } from "lucide-react";
+import { Check, Circle, ExternalLink, Layers, ListChecks, ListTodo, Star, Wrench, X } from "lucide-react";
 import {
   Trace,
   TraceCollapsible,
@@ -227,6 +227,69 @@ function toolTitle(b: ToolB): string {
 /** "Retry (2/2)" while the second attempt runs, and on a result that needed it. */
 function retryLabel(b: ToolB): string | null {
   return b.attempt && b.maxAttempts && b.attempt > 1 ? `Retry (${b.attempt}/${b.maxAttempts})` : null;
+}
+
+
+// ─── task queue ───
+
+/**
+ * The to-do list of a turn that needs several tools: "N to do" (waiting and running) and "N completed", each a
+ * collapsible Trace section. Open state is kept in the trace store, so the user's toggle wins.
+ */
+function TaskQueue({ tools, reasoning }: { tools: ToolB[]; reasoning: Extract<Block, { kind: "reasoning" }>[] }) {
+  const todo = tools.filter((t) => t.status === "queued" || t.status === "running");
+  const finished = tools.filter((t) => t.status !== "queued" && t.status !== "running");
+  const [todoOpen, setTodoOpen] = useTraceOpen("queue:todo", true);
+  const [doneOpen, setDoneOpen] = useTraceOpen("queue:done", true);
+  return (
+    <div className="flex flex-col gap-1.5">
+      {reasoning.map((r) => (
+        <ReasoningBlock key={r.id} b={r} />
+      ))}
+      {todo.length > 0 && (
+        <Trace>
+          <TraceCollapsible open={todoOpen} onOpenChange={setTodoOpen}>
+            <TraceCollapsibleTrigger>
+              <TraceLine>
+                <TraceIcon>
+                  <ListTodo />
+                </TraceIcon>
+                <TraceTitle>{todo.length} to do</TraceTitle>
+              </TraceLine>
+            </TraceCollapsibleTrigger>
+            <TraceCollapsibleContent>
+              <Trace>
+                {todo.map((b) => (
+                  <ToolItem key={b.id} b={b} />
+                ))}
+              </Trace>
+            </TraceCollapsibleContent>
+          </TraceCollapsible>
+        </Trace>
+      )}
+      {finished.length > 0 && (
+        <Trace>
+          <TraceCollapsible open={doneOpen} onOpenChange={setDoneOpen}>
+            <TraceCollapsibleTrigger>
+              <TraceLine>
+                <TraceIcon>
+                  <ListChecks />
+                </TraceIcon>
+                <TraceTitle>{finished.length} completed</TraceTitle>
+              </TraceLine>
+            </TraceCollapsibleTrigger>
+            <TraceCollapsibleContent>
+              <Trace>
+                {finished.map((b) => (
+                  <ToolItem key={b.id} b={b} />
+                ))}
+              </Trace>
+            </TraceCollapsibleContent>
+          </TraceCollapsible>
+        </Trace>
+      )}
+    </div>
+  );
 }
 
 // ─── my runs table ───
@@ -697,7 +760,16 @@ export function ChefBlocks({
         if (b.kind === "tool" || inRun(b)) {
           if (runPlaced) return null;
           runPlaced = true;
-          return <ToolRun key="tool-run" tools={tools} reasoning={reasoning.filter(inRun)} />;
+          return (
+            <Fragment key="tool-run">
+              {/* several tools: the queue is the whole view (each row opens to input / attempts / result); one tool: the plain run */}
+              {tools.length >= 2 ? (
+                <TaskQueue tools={tools} reasoning={reasoning.filter(inRun)} />
+              ) : (
+                <ToolRun tools={tools} reasoning={reasoning.filter(inRun)} />
+              )}
+            </Fragment>
+          );
         }
         if (b.kind === "reasoning") return <ReasoningBlock key={`${b.kind}-${b.id}`} b={b} />;
         if (b.kind === "runs") return <RunsTable key={`${b.kind}-${b.id}`} b={b} />;

@@ -411,6 +411,7 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
               blocks={chat.blocks}
               busy={chat.busy}
               errors={chat.errors}
+              compaction={chat.compaction}
               onRetry={chat.retry}
               onSelectAgent={sendMessage}
               onRewind={handleRewind}

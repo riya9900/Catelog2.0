@@ -333,6 +333,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
   const log: TurnLog = { steps: [], blocks: [] };
   /** Answer text streamed so far: saved as the reply if the user presses Stop midway. */
   let partial = "";
+  /** A tool call was announced after some text: the next streamed text is a new step and starts on a new paragraph. */
+  let paragraphBreak = false;
   let replied = false;
   let stopped = false;
   /** Resolves when the graph has fully finished (the response can end earlier, at the final answer). */
@@ -396,9 +398,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
           const { t, ...rest } = e;
           if (t === "token") {
             if (!tFirstToken) tFirstToken = ms();
-            partial += (rest as { text: string }).text;
-            send("token", { id: replyId, text: (rest as { text: string }).text });
-          } else send(t, rest);
+            let chunk = (rest as { text: string }).text;
+            // text from an earlier step ("let me check those agents…") stays; the next step starts a new paragraph
+            if (paragraphBreak && chunk) {
+              if (partial.trim()) chunk = `\n\n${chunk}`;
+              paragraphBreak = false;
+            }
+            partial += chunk;
+            send("token", { id: replyId, text: chunk });
+          } else {
+            if (t === "tool" && partial.trim()) paragraphBreak = true;
+            send(t, rest);
+          }
         },
       };
 
@@ -412,7 +423,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
           durationMs: ms() - tStage,
           detail: { complexity: store.signals?.complexity, modelSteps: store.turn.step, toolCalls: store.turn.toolCalls ?? 0 },
         });
-        finalReply(reply || partial);
+        // The final step's text alone would replace everything streamed before it ("let me check…" would vanish).
+        // When what was streamed ends with this reply, it IS the reply plus earlier steps' text: keep all of it.
+        const streamed = partial.trim();
+        const last = reply.trim();
+        finalReply(last && streamed.length > last.length && streamed.endsWith(last) ? streamed : reply || partial);
         send("done", {});
         endResponse();
       }

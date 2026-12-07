@@ -81,6 +81,33 @@ export function useChefChat(chatId: string | null) {
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   /** The request in flight, so Stop can abort it. */
   const inflight = useRef<AbortController | null>(null);
+  /**
+   * Background compaction, UI only: a small chip while the older messages are being summarised after a turn.
+   * Never part of the messages, never saved, never sent to the agent.
+   */
+  const [compaction, setCompaction] = useState<"idle" | "running" | "done">("idle");
+  const compactionWatch = useRef<AbortController | null>(null);
+  const watchCompaction = useCallback(async (cid: string) => {
+    compactionWatch.current?.abort();
+    const ac = new AbortController();
+    compactionWatch.current = ac;
+    try {
+      const started = await fetch(`/api/chef/${cid}/compaction?phase=start`, { signal: ac.signal }).then((r) => (r.ok ? r.json() : null));
+      if (!started?.running) return;
+      setCompaction("running");
+      await fetch(`/api/chef/${cid}/compaction?phase=end`, { signal: ac.signal });
+      setCompaction("done");
+      setTimeout(() => {
+        if (compactionWatch.current === ac) setCompaction("idle");
+      }, 3500);
+    } catch {
+      if (!ac.signal.aborted) setCompaction("idle");
+    }
+  }, []);
+  useEffect(() => {
+    setCompaction("idle");
+    return () => compactionWatch.current?.abort();
+  }, [chatId]);
 
   // Clear: no chat selected means nothing left over from the last one
   useEffect(() => {
@@ -200,6 +227,8 @@ export function useChefChat(chatId: string | null) {
       [id]: [{ id: "load", label: "Loading chat", status: "running", startedAt: Date.now() }],
     }));
     setBusy(true);
+    compactionWatch.current?.abort(); // a new question hides the chip
+    setCompaction("idle");
     const ac = new AbortController();
     inflight.current = ac;
 
@@ -386,8 +415,9 @@ export function useChefChat(chatId: string | null) {
     } finally {
       if (inflight.current === ac) inflight.current = null;
       setBusy(false);
+      if (!ac.signal.aborted) void watchCompaction(targetChatId);
     }
-  }, []);
+  }, [watchCompaction]);
 
   /**
    * Rewind to just before this user message: the chef's history (LangGraph checkpoint) and the chat both go back,
@@ -424,7 +454,7 @@ export function useChefChat(chatId: string | null) {
     [chatId, send],
   );
 
-  return { messages, traces: allTraces, blocks: allBlocks, errors, busy, send, stop, rewind, answer, retry, openProposal };
+  return { messages, traces: allTraces, blocks: allBlocks, errors, busy, compaction, send, stop, rewind, answer, retry, openProposal };
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -614,6 +644,7 @@ export function ChefMessages({
   blocks,
   busy,
   errors,
+  compaction,
   onRetry,
   onSelectAgent,
   onAnswer,
@@ -629,6 +660,8 @@ export function ChefMessages({
   busy: boolean;
   /** Failed turns by user message id. */
   errors: Record<string, { message: string; detail?: string }>;
+  /** Background compaction state (UI only): a small chip under the messages. */
+  compaction?: "idle" | "running" | "done";
   /** Send a failed question again. */
   onRetry: (userMsg: ChatMsg) => void;
   /** The user confirmed an agent in the picker: send this as their message. */
@@ -724,6 +757,21 @@ export function ChefMessages({
             </MessageContent>
           </Message>
         ),
+      )}
+      {compaction && compaction !== "idle" && (
+        <div role="status" aria-live="polite" className="flex items-center justify-center gap-2 py-1 text-xs text-muted-foreground">
+          {compaction === "running" ? (
+            <>
+              <span className="size-3 animate-spin rounded-full border-2 border-violet-200 border-t-violet-600" />
+              Compacting earlier messages…
+            </>
+          ) : (
+            <>
+              <Check className="size-3.5 text-violet-600" />
+              Earlier messages compacted
+            </>
+          )}
+        </div>
       )}
       <div ref={end} />
     </div>

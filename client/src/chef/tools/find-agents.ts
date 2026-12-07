@@ -3,6 +3,7 @@ import { api } from "../../../convex/_generated/api";
 import { searchRanked } from "@/search/query";
 import { ensureIndexed, ensureTaskIndexed } from "@/search/sync";
 import { isConnectionError } from "@/search/db";
+import { skipPostgresSearch } from "@/search/flags";
 import { queryTags, searchTask, taskOnly } from "@/search/task";
 import { chefRequest, toolSignal, type ChefRequest } from "./context";
 import { parseSelection } from "./selection";
@@ -264,6 +265,7 @@ async function withSlowNotice<T>(req: ChefRequest, fn: () => Promise<T>): Promis
 
 /** Name lookup. Uses the search index; when the database is unreachable it matches names in Convex instead. */
 async function candidates(req: ChefRequest, q: string) {
+  if (skipPostgresSearch()) return convexNameCandidates(req, q); // MAKE_SKIP_POSTGRES_SEARCH: Convex only, no database call, no "database down" notes
   if (degraded.has(req)) return convexNameCandidates(req, q); // already known to be down: do not wait again
   try {
     return await withSlowNotice(req, () => indexCandidates(req, q));
@@ -442,6 +444,7 @@ async function convexTaskCandidates(req: ChefRequest, q: string, limit: number):
 
 /** Task search: by what each agent is built for (description + tags), not by name. Only agents that fit come back. */
 async function taskCandidates(req: ChefRequest, q: string, limit: number): Promise<{ a: Enriched; fit: number }[]> {
+  if (skipPostgresSearch()) return convexTaskCandidates(req, q, limit); // MAKE_SKIP_POSTGRES_SEARCH: no embedding, no database
   if (degraded.has(req)) return convexTaskCandidates(req, q, limit); // already known to be down: do not wait again
   try {
     const hits = await withSlowNotice(req, async () => {

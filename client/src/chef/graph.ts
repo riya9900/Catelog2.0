@@ -1,5 +1,6 @@
 import { StateGraph, START, END, MemorySaver } from "@langchain/langgraph";
-import type { BaseCheckpointSaver } from "@langchain/langgraph";
+import { BaseCheckpointSaver } from "@langchain/langgraph";
+import { isConnectionError } from "@/search/db";
 import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import pg from "pg";
 import { ChefGraphState } from "./state";
@@ -49,6 +50,61 @@ const memoryAllowed = () => !isProd() || process.env.CHEF_ALLOW_MEMORY === "1";
 
 const withTimeout = <T>(p: Promise<T>, ms: number, what: string) =>
   Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${what} did not answer in ${ms}ms`)), ms))]);
+
+
+/**
+ * A checkpointer that never blocks the chef: when Postgres cannot be reached (Neon waking up, a dropped socket, a
+ * timeout) the call is served from an in-memory saver instead of failing the whole turn, and Postgres is retried
+ * after 20s. While degraded, history written to memory is lost on restart; the answer still comes.
+ */
+class ResilientSaver extends BaseCheckpointSaver {
+  private downUntil = 0;
+  private readonly memory = new MemorySaver();
+  constructor(private readonly primary: PostgresSaver) {
+    super(primary.serde);
+  }
+  private async run<T>(what: string, onPrimary: () => Promise<T>, onMemory: () => Promise<T>): Promise<T> {
+    if (Date.now() >= this.downUntil) {
+      try {
+        return await onPrimary();
+      } catch (e) {
+        if (!isConnectionError(e)) throw e;
+        this.downUntil = Date.now() + 20_000;
+        console.error(`[chef] checkpointer ${what}: Postgres unreachable, using memory for 20s (${e instanceof Error ? e.message : e})`);
+      }
+    }
+    return onMemory();
+  }
+  getTuple(config: Parameters<PostgresSaver["getTuple"]>[0]) {
+    return this.run("read", () => this.primary.getTuple(config), () => this.memory.getTuple(config));
+  }
+  async *list(config: Parameters<PostgresSaver["list"]>[0], options?: Parameters<PostgresSaver["list"]>[1]) {
+    // read the whole list first, so a failure halfway cannot leave the caller with half a history
+    const items = await this.run(
+      "list",
+      async () => {
+        const out = [];
+        for await (const t of this.primary.list(config, options)) out.push(t);
+        return out;
+      },
+      async () => {
+        const out = [];
+        for await (const t of this.memory.list(config, options)) out.push(t);
+        return out;
+      },
+    );
+    for (const t of items) yield t;
+  }
+  put(...a: Parameters<PostgresSaver["put"]>) {
+    return this.run("write", () => this.primary.put(...a), () => this.memory.put(...a));
+  }
+  putWrites(...a: Parameters<PostgresSaver["putWrites"]>) {
+    return this.run("write", () => this.primary.putWrites(...a), () => this.memory.putWrites(...a));
+  }
+  deleteThread(threadId: string) {
+    return this.run("delete", () => this.primary.deleteThread(threadId), () => this.memory.deleteThread(threadId));
+  }
+}
 
 type Saver = { saver: BaseCheckpointSaver; kind: "postgres" | "memory"; fallbackReason?: string; pool: pg.Pool | null };
 
@@ -114,7 +170,8 @@ function saver(): Promise<Saver> {
 async function build(): Promise<ChefGraphInfo> {
   const s = await saver();
   const t = performance.now();
-  const graph = buildChefGraph(s.saver);
+  // wrapped here, not when opened: the opened saver is cached across hot reloads and must stay the plain one
+  const graph = buildChefGraph(s.kind === "postgres" ? new ResilientSaver(s.saver as PostgresSaver) : s.saver);
   return { graph, checkpointer: s.kind, fallbackReason: s.fallbackReason, compileMs: Math.round(performance.now() - t), pool: s.pool };
 }
 

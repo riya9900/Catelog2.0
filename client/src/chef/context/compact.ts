@@ -28,8 +28,15 @@ type Values = {
   proposal?: unknown;
 };
 
-const g = globalThis as unknown as { __chefCompacting?: Map<string, Promise<void>> };
+const g = globalThis as unknown as { __chefCompacting?: Map<string, Promise<void>>; __chefSummarizing?: Set<string> };
 const running = (g.__chefCompacting ??= new Map<string, Promise<void>>());
+/** Threads whose summary is being written right now (UI only: lets the browser show a small "compacting" chip). */
+const summarizing = (g.__chefSummarizing ??= new Set<string>());
+
+/** True while this thread's summary is being written. */
+export function isSummarizing(threadId: string): boolean {
+  return summarizing.has(threadId);
+}
 
 /** A compaction still running for this thread (the next turn waits briefly for it). */
 export function compactionInFlight(threadId: string): Promise<void> | undefined {
@@ -168,6 +175,7 @@ async function compact(graph: ChefGraph, config: Config, chatId: string): Promis
     `[chef:compact] chat=${chatId} started summarizing context history: ${old.length} messages from ${starts.length - KEEP_TURNS} turns ` +
       `(${transcript.length} chars), keeping the last ${KEEP_TURNS} turns verbatim`,
   );
+  summarizing.add(config.configurable.thread_id);
   try {
     const result = await summarize(v.summary ?? "", transcript);
 
@@ -193,6 +201,7 @@ async function compact(graph: ChefGraph, config: Config, chatId: string): Promis
         `(${transcript.length} → ${result.text.length} chars)`,
     );
   } finally {
+    summarizing.delete(config.configurable.thread_id);
     if (redis) await redis.del(lockKey).catch(() => {});
   }
 }

@@ -71,7 +71,31 @@ Light purple header (`violet-100/70`, dark mode `violet-500/15`) and a vertical 
 
 ## Compaction chip, UI only
 - `compact.ts` tracks which threads are summarising right now (`isSummarizing`). Nothing else about compaction changed.
-- New `GET /api/chef/[chatId]/compaction?phase=start|end` waits server-side, in-process: `start` answers once the summary begins (false early if the run ends with nothing due, or after 8s); `end` answers when it is done.
+- New `GET /api/chef/[chatId]/compaction?phase=start|end` waits server-side, in-process: `start` answers once the summary begins (false early if the run ends with nothing due, or after 30s); `end` answers when it is done.
 - The browser makes one request per finished turn (aborted when a new question is sent). Chip: "Compacting earlier messages…" then "Earlier messages compacted" for 3.5s.
 - Local React state only: not a chat message, not saved to Convex, not in the agent's history.
 - Limitation: single server process (same as the existing in-process compaction lock). Across several instances the chip may simply not appear.
+
+- Fix: the `start` wait was 8s, too short. Compaction only starts after the graph finishes its checkpoint writes, the chat copy is saved and `getState` returns, which on a slow Neon took longer than 8s, so the chip never appeared. Now 30s.
+
+---
+
+# Follow-up (2026-12-07, later still): agent page, similar agents, compare
+
+## Reviews
+- `agent-reviews.tsx` (shared by agents and skills): rows are now ~half the height. One line with avatar (size-8), name, owner badge, small stars, date; comment clamped to 2 lines with "Read more"; like / delete underneath. Single `<ul>` with hairline dividers.
+- Reviews moved out of the `max-w-250` column in `agent-page-view.tsx`. They now sit in a full-width block below it: `grid lg:grid-cols-[1fr_340px]`, reviews left, **Discover similar agents** right. The same block serves marketplace and self-hosted pages (reviews used to be rendered in two places; now one).
+
+## Similar agents (`similar-agents.tsx`)
+- No schema change, no new query. Computed in the browser from the public `chefAgents.listForSearch` catalog (already live and used by the search bar): same-tag count >= 2, current agent excluded, sorted by shared tags, then rating, then review count, max 5.
+- One column. Each card: logo, name, rating and review count, model logos, shared-tag count. The whole card links to the agent. `listForSearch` gained a `selfHosted` boolean (additive).
+
+## Compare
+- Marketplace agents only. No Compare button on self-hosted pages (and no "add" button on similar cards there), none on skill pages (skills never render these components).
+- `compare-store.ts`: tiny external store (max 3), kept in `sessionStorage`, so picks survive moving between agent pages in the same tab.
+- Flow: header **Compare** button (next to Run, with a count badge) adds the current agent and opens a picker dialog: 3 slots, searchable list of marketplace agents (self-hosted excluded), "+" on similar cards, floating tray at the bottom while picks exist. Needs 2+ to compare.
+- `compare-dialog.tsx`: table with sticky first column, grouped sections (Overview, Pricing, Reputation & performance, Capabilities, Interface). Rows: description, categories, models, version, listed date, price, rating, total runs, success rate, avg latency, key capabilities, input and output fields. A green tick marks the best value in a row (needs 2+ values and no tie).
+- Backend: new public query `agentPage.compareBySlugs({ slugs })` (max 3). Same public fields as `getBySlug`; skips archived, suspended and self-hosted agents. Not cached: it only runs when the dialog is on the table step.
+
+## Verification
+- Syntax-only check (TypeScript transpile); no full typecheck possible here. Convex needs `npx convex dev` to push the new query and regenerate `_generated/api`.

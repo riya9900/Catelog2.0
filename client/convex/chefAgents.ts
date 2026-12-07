@@ -220,6 +220,7 @@ export const listForSearch = query({
         logoUrl: a.logoUrl,
         tags: a.tags,
         models: a.models.map((m) => m.id),
+        selfHosted: a.selfHosted ?? false,
         ratingAvg: a.ratingAvg ?? 0,
         ratingCount: a.ratingCount ?? 0,
         blurb: `${a.description} ${(a.keyCapabilities ?? []).join(" ")}`.slice(0, 320),

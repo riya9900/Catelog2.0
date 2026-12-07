@@ -57,7 +57,18 @@ async function openSaver(): Promise<Saver> {
   const url = process.env.DATABASE_URL;
   let fallbackReason = "DATABASE_URL is not set";
   if (url) {
-    const pool = new pg.Pool({ connectionString: url, max: 10, idleTimeoutMillis: 30_000, connectionTimeoutMillis: PG_CONNECT_TIMEOUT_MS });
+    const pool = new pg.Pool({
+      connectionString: url,
+      max: 10,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: PG_CONNECT_TIMEOUT_MS,
+      keepAlive: true, // Neon and NATs drop silent idle sockets; probes notice it before a checkpoint write does
+      keepAliveInitialDelayMillis: 10_000,
+      query_timeout: 20_000, // a stuck statement is cancelled instead of holding a connection for ever
+      statement_timeout: 20_000,
+    });
+    // an idle connection that dies emits "error" on the pool; without a listener Node treats it as an uncaught exception
+    pool.on("error", (e) => console.error("[chef] checkpointer idle connection error:", e.message));
     try {
       await withTimeout(pool.query("select 1"), PG_CONNECT_TIMEOUT_MS, "Postgres");
       const saver = new PostgresSaver(pool);

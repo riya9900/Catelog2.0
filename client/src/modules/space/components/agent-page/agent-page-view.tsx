@@ -1,15 +1,14 @@
 import { AgentLogo } from "../agent-logo";
 import React from "react";
+import { AlertTriangle, Check } from "lucide-react";
 import {
-  Activity,
-  AlertTriangle,
-  ArrowLeftRight,
-  Check,
-  BookOpen,
-  MessageSquare,
-  Sparkles,
-  Terminal,
-} from "lucide-react";
+  IsoActivity,
+  IsoCapabilities,
+  IsoReadme,
+  IsoReviews,
+  IsoSchema,
+  IsoSetup,
+} from "./iso-icons";
 import {
   Tooltip,
   TooltipContent,
@@ -69,8 +68,8 @@ function Row({
 }) {
   return (
     <section id={id} className=" py-4 scroll-mt-4">
-      <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold text-foreground">
-        <Icon className="size-4 text-muted-foreground" />
+      <h2 className="mb-4 flex items-center gap-1.5 text-sm font-semibold text-foreground">
+        <Icon className="size-6 shrink-0" />
         {label}
       </h2>
       <div className="min-w-0">{children}</div>
@@ -218,7 +217,8 @@ export function AgentPageView({ agent }: { agent: AgentPageData }) {
               updatedAt={agent.updatedAt ?? agent.createdAt} /* older cached pages lack these */
               versions={agent.versions ?? []}
             />
-            {modelIcons.length > 0 && (
+            {/* self-hosted agents bring their own models: nothing to show */}
+            {!os && modelIcons.length > 0 && (
               <>
                 <span>·</span>
                 <span className="inline-flex items-center gap-1.5">
@@ -303,7 +303,7 @@ export function AgentPageView({ agent }: { agent: AgentPageData }) {
 
         <div className="mt-5">
           {agent.keyCapabilities.length > 0 && (
-            <Row label="Key capabilities" icon={Sparkles}>
+            <Row label="Key capabilities" icon={IsoCapabilities}>
               <ul className="grid gap-x-8 gap-y-2.5 sm:grid-cols-2">
                 {agent.keyCapabilities.map((c) => (
                   <li
@@ -320,13 +320,13 @@ export function AgentPageView({ agent }: { agent: AgentPageData }) {
 
           {os && (
             <>
-              <Row label="README" icon={BookOpen}>
+              <Row label="README" icon={IsoReadme}>
                 <ReadmeSection repo={os.repoFullName} />
               </Row>
-              <Row label="Setup instructions" icon={Terminal}>
+              <Row label="Setup instructions" icon={IsoSetup}>
                 <InstructionsSection os={os} />
               </Row>
-              <Row id="agent-reviews" label="Reviews" icon={MessageSquare}>
+              <Row id="agent-reviews" label="Reviews" icon={IsoReviews}>
                 <AgentReviews
                   slug={agent.slug}
                   initial={agent.reviews.map((r) => ({ ...r, userAvatar: r.userAvatar }))}
@@ -339,21 +339,21 @@ export function AgentPageView({ agent }: { agent: AgentPageData }) {
 
           {!os && (
           <AgentHistoryGate slug={agent.slug}>
-            <Row label="Activity" icon={Activity}>
+            <Row label="Activity" icon={IsoActivity}>
               <AgentActivity
                 slug={agent.slug}
                 initial={{ stats: agent.stats, daily: agent.daily }}
               />
             </Row>
 
-            <Row label="Input & output" icon={ArrowLeftRight}>
+            <Row label="Input & output" icon={IsoSchema}>
               <div className="grid gap-4 lg:grid-cols-2">
                 <Fields title="Input" json={agent.inputSchemaJson} />
                 <Fields title="Output" json={agent.outputSchemaJson} />
               </div>
             </Row>
 
-            <Row id="agent-reviews" label="Reviews" icon={MessageSquare}>
+            <Row id="agent-reviews" label="Reviews" icon={IsoReviews}>
               <AgentReviews
                 slug={agent.slug}
                 initial={agent.reviews.map((r) => ({ ...r, userAvatar: r.userAvatar }))}

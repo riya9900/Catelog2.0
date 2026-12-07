@@ -8,7 +8,7 @@ import { api } from "../../../convex/_generated/api";
 import { chefModelId, PendingProposal } from "../state";
 import { HEAVY_SYSTEM_PROMPT } from "./prompt";
 import { CHEF_TOOLS, runTool, TOOL_POLICY, type ToolRun } from "../tools";
-import { chefRequest, type ChefRequest, type HeavyEvent } from "../tools/context";
+import { chefRequest, toolSignal, type ChefRequest, type HeavyEvent } from "../tools/context";
 
 /**
  * The tool-using agent: a LangChain `createAgent` ReAct loop, added to the outer graph as the "heavy" subgraph,
@@ -70,7 +70,8 @@ const words = (x: string) => x.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/
 function sameAsk(modelQuery: string, userText: string): boolean {
   const user = new Set(words(userText));
   const q = words(modelQuery);
-  return q.length > 0 && q.every((w) => user.has(w));
+  // the model must cover the ask, not one part of it: "research agents" out of "research, lead and outreach agents" is a different search
+  return q.length > 0 && q.every((w) => user.has(w)) && q.length >= 0.6 * Math.max(1, user.size);
 }
 
 /** Recent history, never starting on a tool result whose call was cut off. */
@@ -87,12 +88,57 @@ function proposalIdFor(chatId: string, toolCallId: string): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
+/** Reasoning sentences that talk about the prompt rather than the user's goal. */
+const LEAKY = /\b(developer|system (prompt|message)|(my|the) (instructions?|rules|guidelines)|i(?:'m| am| was) (told|instructed)|prompt says)\b/i;
+
+/**
+ * Reasoning is streamed out sentence by sentence; a sentence about the prompt ("The developer said to call…") is
+ * dropped before the user sees it. `end` flushes the last, unfinished sentence.
+ */
+function reasoningFilter(out: (text: string) => void) {
+  let buf = "";
+  const pass = (s: string) => {
+    if (!LEAKY.test(s)) out(s);
+  };
+  return {
+    push(text: string) {
+      buf += text;
+      for (let m = /^[\s\S]*?(?:[.!?](?=\s)|\n\n)/.exec(buf); m; m = /^[\s\S]*?(?:[.!?](?=\s)|\n\n)/.exec(buf)) {
+        buf = buf.slice(m[0].length);
+        pass(m[0]);
+      }
+    },
+    end() {
+      if (buf) pass(buf);
+      buf = "";
+    },
+  };
+}
+
 class ToolTimeout extends Error {}
 
+/** Wait before a retry: 400ms, 800ms, ... capped at 2s, with jitter so parallel tools do not retry in lockstep. Ends early on Stop. */
+function backoff(attempt: number, signal?: AbortSignal): Promise<void> {
+  const ms = Math.min(2000, 400 * 2 ** (attempt - 1)) * (0.5 + Math.random() * 0.5);
+  return new Promise((resolve) => {
+    const t = setTimeout(done, ms);
+    function done() {
+      clearTimeout(t);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+
 /** Resolves with the tool, or rejects on its timeout or on Stop. The tool keeps running in the background, unwatched. */
-function withTimeout<T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+function withTimeout<T>(p: Promise<T>, ms: number, signal?: AbortSignal, onTimeout?: (e: ToolTimeout) => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new ToolTimeout(`timed out after ${ms < 1000 ? ms + "ms" : `${Math.round(ms / 1000)}s`}`)), ms);
+    const timer = setTimeout(() => {
+      const e = new ToolTimeout(`timed out after ${ms < 1000 ? ms + "ms" : `${Math.round(ms / 1000)}s`}`);
+      onTimeout?.(e); // tells the tool to stop between its steps
+      reject(e);
+    }, ms);
     const onAbort = () => {
       clearTimeout(timer);
       reject(signal?.reason ?? new Error("aborted"));
@@ -226,8 +272,14 @@ const toolRuntime = createMiddleware({
     for (; attempt <= max; attempt++) {
       emit({ t: "tool", id, step, name, status: "running", args: shown, attempt, maxAttempts: max });
       const t = Date.now();
+      const ac = new AbortController(); // this attempt only: fires on timeout so the tool stops between its steps
       try {
-        const r = await withTimeout(injectFault(store, attempt, policy.timeoutMs, () => execute(name, call.args, id, step, store)), policy.timeoutMs, store?.signal);
+        const r = await withTimeout(
+          toolSignal.run(ac.signal, () => injectFault(store, attempt, policy.timeoutMs, () => execute(name, call.args, id, step, store))),
+          policy.timeoutMs,
+          store?.signal,
+          (e) => ac.abort(e),
+        );
         if (r.ok || !r.transient) {
           attempts.push({ attempt, ms: Date.now() - t, outcome: r.ok ? "ok" : "failed (not retried)" });
           res = r;
@@ -236,11 +288,15 @@ const toolRuntime = createMiddleware({
         failure = r.text;
         attempts.push({ attempt, ms: Date.now() - t, outcome: `temporary failure: ${failure.slice(0, 120)}` });
       } catch (e) {
+        ac.abort(e);
         if (store?.signal?.aborted) throw e;
         failure = e instanceof Error ? e.message : String(e);
         attempts.push({ attempt, ms: Date.now() - t, outcome: failure.slice(0, 160) });
       }
-      if (attempt < max) console.warn(`[chef:tool] ${name} attempt ${attempt}/${max} failed (${failure.slice(0, 120)}); retrying`);
+      if (attempt < max) {
+        console.warn(`[chef:tool] ${name} attempt ${attempt}/${max} failed (${failure.slice(0, 160)}); retrying after a short wait`);
+        await backoff(attempt, store?.signal);
+      }
     }
 
     if (!res) {
@@ -267,8 +323,10 @@ const toolRuntime = createMiddleware({
       attempts,
     });
     if (res.agents?.ok && res.agents.agents.length > 0) {
-      emit({ t: "agents", id, step, needsChoice: res.agents.needsChoice, preselect: res.agents.preselect, agents: res.agents.agents });
+      const label = typeof (shown as { query?: unknown }).query === "string" ? String((shown as { query?: string }).query).slice(0, 60) : undefined;
+      emit({ t: "agents", id, step, needsChoice: res.agents.needsChoice, preselect: res.agents.preselect, label, agents: res.agents.agents });
     }
+    if (res.skills?.ok && res.skills.skills.length > 0) emit({ t: "skills", id, step, skills: res.skills.skills });
     if (res.runs && res.runs.length > 0) emit({ t: "runs", id, step, runs: res.runs });
 
     if (res.proposal) {
@@ -351,8 +409,10 @@ const streamingModel = createMiddleware({
       let reasoningStarted = 0;
       let reasoningClosed = false;
       let lastPart: number | undefined;
+      const thoughts = reasoningFilter((text) => emit({ t: "reasoning", id: rid, text }));
       const closeReasoning = () => {
         if (reasoningStarted && !reasoningClosed) {
+          thoughts.end();
           reasoningClosed = true;
           emit({ t: "reasoning_end", id: rid, durationMs: Date.now() - reasoningStarted });
         }
@@ -370,7 +430,7 @@ const streamingModel = createMiddleware({
             if (!reasoningStarted) reasoningStarted = Date.now();
             const gap = lastPart !== undefined && p.partIndex !== undefined && p.partIndex !== lastPart ? "\n\n" : "";
             if (p.partIndex !== undefined) lastPart = p.partIndex;
-            emit({ t: "reasoning", id: rid, text: gap + p.reasoning });
+            thoughts.push(gap + p.reasoning);
           }
           // no reasoning summary: the tool call's "plan" line is the thinking, shown as soon as it starts streaming
           const argChunk = chunk.tool_call_chunks?.find((c) => (c.index ?? 0) === 0)?.args;
@@ -409,6 +469,7 @@ const streamingModel = createMiddleware({
         closeReasoning();
         const msg = "Sorry, I hit a problem while working on that. Please try again.";
         emit({ t: "token", text: msg });
+        emit({ t: "answer", text: msg });
         return new AIMessage(msg);
       }
       closeReasoning();
@@ -419,6 +480,8 @@ const streamingModel = createMiddleware({
         content = "I couldn't put an answer together. Could you rephrase what you need?";
         emit({ t: "token", text: content });
       }
+      // no tool calls: this is the final answer, the user is told now (not when the subgraph has saved its checkpoints)
+      if (calls.length === 0) emit({ t: "answer", text: content });
       // every call of this step shows up in the queue at once, before any of them runs
       if (store) store.turn.toolCalls = (store.turn.toolCalls ?? 0) + calls.length;
       for (const c of calls) {

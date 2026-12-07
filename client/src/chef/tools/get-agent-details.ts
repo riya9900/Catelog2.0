@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { api } from "../../../convex/_generated/api";
 import { tagById } from "@/lib/agent-tags";
+import { asTransient } from "./transient";
 import { chefRequest } from "./context";
 import { lookupByName } from "./find-agents";
 
@@ -44,6 +45,9 @@ type Details = {
   lastRunAt: number | null;
   pricing: string | null;
   createdAt: number;
+  hosting?: "marketplace" | "self_hosted";
+  build?: "sdk" | "n8n" | "open_source";
+  selfHost?: { repoUrl: string; license: string | null; runtime: string[]; frameworks: string[]; installCommand: string | null; setupSummary: string | null } | null;
 };
 
 const MAX_FIELDS = 12;
@@ -77,7 +81,13 @@ function block(d: Details): string {
   const rating = d.ratingCount > 0 ? `${Number(d.ratingAvg.toFixed(1))}` : "no rating yet";
   return [
     `AGENT: ${d.name}${d.status === "paused" ? " (paused: cannot run right now)" : ""}`,
-    `Description: ${d.description}`,
+    d.hosting === "self_hosted"
+      ? `Hosting: SELF-HOSTED open-source agent. The user installs and runs it themselves; Catelog does not run it, so it cannot be run from the chat.` +
+        (d.selfHost
+          ? ` Repo: ${d.selfHost.repoUrl}${d.selfHost.license ? ` (${d.selfHost.license})` : ""}${d.selfHost.runtime.length ? `; runtime: ${d.selfHost.runtime.join(", ")}` : ""}${d.selfHost.frameworks.length ? `; frameworks: ${d.selfHost.frameworks.join(", ")}` : ""}${d.selfHost.installCommand ? `; install: ${d.selfHost.installCommand}` : ""}${d.selfHost.setupSummary ? `; setup (short): ${d.selfHost.setupSummary}` : ""}`
+          : "")
+      : `Hosting: runs on the marketplace (${d.build === "n8n" ? "n8n webhook" : "SDK"}); can be run from the chat.`,
+    `Description: ${d.description.length > 700 ? `${d.description.slice(0, 699)}…` : d.description}`,
     d.capabilities.length ? `Capabilities: ${d.capabilities.join("; ")}` : "Capabilities: none listed",
     `Tags: ${d.tags.map((t) => tagById(t)?.label ?? t).join(", ") || "none"}`,
     `Models: ${[...new Set(d.models.map((m) => m.id))].join(", ") || "unknown"}`,
@@ -147,6 +157,6 @@ export async function getAgentDetails(rawArgs: unknown): Promise<GetAgentDetails
     const msg = e instanceof Error ? e.message : String(e);
     console.error("[chef:get_agent_details] failed:", msg);
     if (msg === "SEARCH_NOT_CONFIGURED") return fail("Agent lookup is not configured on the server. Tell the user it is unavailable right now.");
-    return fail("Looking up the agent failed because of a temporary error. Tell the user briefly and offer to try again.");
+    return asTransient(fail("Looking up the agent failed because of a temporary error. Tell the user briefly and offer to try again."));
   }
 }

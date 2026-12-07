@@ -21,6 +21,28 @@ function lastText(content: unknown): string {
   return "";
 }
 
+type Timed<T> = { ok: true; value: T; ms: number } | { ok: false; error: string; ms: number };
+export type ClassifierResults = {
+  decR: Timed<Awaited<ReturnType<typeof askDecisions>>>;
+  pgR: Timed<number>;
+};
+
+/** Both classifiers side by side, each with its own timeout. The route starts this before the graph runs. */
+export function runClassifiers(text: string, lastAssistant: string, phase: string): Promise<ClassifierResults> {
+  const timed = async <T>(p: Promise<T>): Promise<Timed<T>> => {
+    const t = Date.now();
+    try {
+      return { ok: true, value: await p, ms: Date.now() - t };
+    } catch (e) {
+      return { ok: false, error: errText(e), ms: Date.now() - t };
+    }
+  };
+  return Promise.all([
+    timed(askDecisions(guardInput(text, lastAssistant, phase), GUARD_QUESTIONS, { timeoutMs: CLASSIFIER_TIMEOUT_MS })),
+    timed(promptGuardScore(text, { timeoutMs: CLASSIFIER_TIMEOUT_MS })),
+  ]).then(([decR, pgR]) => ({ decR, pgR }));
+}
+
 const errText = (e: unknown) => (e instanceof DecisionsError || e instanceof PromptGuardError || e instanceof Error ? e.message : "unknown error");
 
 /**
@@ -35,23 +57,9 @@ export const guardNode: GraphNode<typeof ChefGraphState> = async (state) => {
   const lastAssistant = [...msgs].reverse().find((m) => m.type === "ai");
   const text = lastText(human?.content).slice(0, MAX_CHARS);
 
-  // each classifier is timed on its own; they run side by side
-  const timed = async <T>(p: Promise<T>) => {
-    const t = Date.now();
-    try {
-      return { ok: true as const, value: await p, ms: Date.now() - t };
-    } catch (e) {
-      return { ok: false as const, error: errText(e), ms: Date.now() - t };
-    }
-  };
-  const [decR, pgR] = await Promise.all([
-    timed(
-      askDecisions(guardInput(text, lastText(lastAssistant?.content).slice(0, 500), state.phase), GUARD_QUESTIONS, {
-        timeoutMs: CLASSIFIER_TIMEOUT_MS,
-      }),
-    ),
-    timed(promptGuardScore(text, { timeoutMs: CLASSIFIER_TIMEOUT_MS })),
-  ]);
+  // usually already started by the route while the thread was loading; otherwise start it now
+  const early = chefRequest.getStore()?.preGuard;
+  const { decR, pgR } = await (early ?? runClassifiers(text, lastText(lastAssistant?.content).slice(0, 500), state.phase));
   const dec = decR.ok ? ({ status: "fulfilled", value: decR.value } as const) : ({ status: "rejected", reason: new Error(decR.error) } as const);
   const pg = pgR.ok ? ({ status: "fulfilled", value: pgR.value } as const) : ({ status: "rejected", reason: new Error(pgR.error) } as const);
   const decisions = dec.status === "fulfilled" ? dec.value : null;

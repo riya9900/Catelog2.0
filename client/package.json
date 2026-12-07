@@ -9,6 +9,8 @@
     "chef:bench-instant": "tsx --env-file=.env.local src/chef/instant/bench.mts",
     "chef:quickstart": "tsx --env-file=.env.local src/chef/quickstart.ts",
     "dev": "next dev",
+    "dev:db": "docker compose -f docker-compose.dev.yml up -d",
+    "dev:db:down": "docker compose -f docker-compose.dev.yml down",
     "build": "next build",
     "start": "next start",
     "lint": "biome check",

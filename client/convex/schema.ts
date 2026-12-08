@@ -713,6 +713,55 @@ export default defineSchema({
     .index("by_run", ["runId"])
     .index("by_ref", ["ref"]),
 
+  // ─── Pipeline index ─────────────────────────────────────────────────
+  // Lets the pipeline builder find next-step agents without scanning the catalog. One row per runnable (hosted)
+  // agent: self-hosted listings are never indexed. `agent_accepts` is an inverted index: one row per required-input
+  // meaning, so "which agents can take a URL / markdown / company name" is a bounded index read at any catalog size.
+  agent_io: defineTable({
+    agentId: v.id("agents"),
+    /** Lowercased name + tags + description, for the search bar. */
+    searchText: v.string(),
+    /** Semantic types of required inputs without a default. */
+    accepts: v.array(v.string()),
+    /** Semantic types this agent's outputs can provide. */
+    provides: v.array(v.string()),
+    /** Static quality score used to order a bucket (rating and volume). */
+    rank: v.number(),
+    schemaVersion: v.string(),
+  })
+    .index("by_agent", ["agentId"])
+    .searchIndex("search_text", { searchField: "searchText" }),
+
+  agent_accepts: defineTable({
+    semType: v.string(),
+    rank: v.number(),
+    agentId: v.id("agents"),
+  })
+    .index("by_type_rank", ["semType", "rank"])
+    .index("by_agent", ["agentId"]),
+
+  // ─── Pipeline runs ──────────────────────────────────────────────────
+  // One row per pipeline execution. Each step is a normal row in `runs` (billed, traced, listed under Runs); this
+  // only keeps the order and the link, so charges, durations, events and outputs are always read live from `runs`.
+  pipeline_runs: defineTable({
+    userId: v.string(),
+    name: v.string(),
+    status: v.union(v.literal("running"), v.literal("succeeded"), v.literal("failed")),
+    steps: v.array(
+      v.object({
+        stepId: v.string(),
+        agentSlug: v.string(),
+        agentName: v.string(),
+        logoUrl: v.optional(v.string()),
+        runId: v.optional(v.id("runs")),
+        status: v.string(), // pending | running | succeeded | failed | skipped
+        error: v.optional(v.string()),
+      }),
+    ),
+    createdAt: v.number(),
+    finishedAt: v.optional(v.number()),
+  }).index("by_user_created", ["userId", "createdAt"]),
+
   // ─── Rate Limit Sliding Window ──────────────────────────────────────
   // One document per (keyId, windowMinute). TTL-cleaned by a scheduled job.
   api_key_rate_windows: defineTable({

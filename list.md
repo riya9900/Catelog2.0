@@ -321,3 +321,23 @@ Evals, about 12 cases added to your Chef evals:
 "what did it find?" → reads the results.
 
 I left out parallel steps, Chef choosing agents without asking, and editing a pipeline while it runs. Each adds complexity without helping the first version.
+
+
+======================================
+AGENT - PIEPLINE TEST
+
+1. Find 50 SaaS startups and use the best outreach agent to prepare personalized emails for them.
+
+2. Hey, let's combine the lead finder and email outreach agents. Find potential customers and prepare an outreach campaign.
+
+3. I need more clients for my web development agency. Find businesses that might need a new website and create personalized outreach messages.
+
+4. I run a digital marketing agency. Find 30 e-commerce businesses in the US, identify their marketing gaps using a research agent, score their potential as customers, and prepare personalized proposals for the top 10.
+
+5. Can we put the lead generation agent and cold email agent together? I want the entire process handled in one workflow.
+
+6. Search for recently funded startups, identify their founders, and prepare relevant partnership pitches.
+
+7. Develop an end-to-end B2B prospecting pipeline targeting early-stage SaaS companies.
+
+8. Combine the Web Research, Competitor Analysis, and Report Writing agents. Research the top 10 competitors in the AI SaaS industry and generate a comparison report.

@@ -4,14 +4,15 @@ import { type BaseMessage, HumanMessage } from "@langchain/core/messages";
 import { Command } from "@langchain/langgraph";
 import { api } from "../../../../../convex/_generated/api";
 import type { Id } from "../../../../../convex/_generated/dataModel";
-import type { PendingProposal } from "@/chef/state";
+import type { PendingProposal, ShownAgents } from "@/chef/state";
 import { z } from "zod";
 import { chefAuth, chefRateLimit } from "@/chef/gate";
 import { getChefGraph } from "@/chef/graph";
 import { REFUSAL_TEXT, runClassifiers } from "@/chef/guard/node";
 import { regexGuard } from "@/chef/guard/regex";
-import { compactionInFlight, maybeCompact } from "@/chef/context/compact";
-import { findAgents } from "@/chef/tools/find-agents";
+import { maybeCompact, waitForCompaction } from "@/chef/context/compact";
+import { findAgents, isReferenceOnly } from "@/chef/tools/find-agents";
+import { beginTurn, waitForPreviousTurn } from "@/chef/turns";
 import { ChatOutbox, type OutMessage } from "@/chef/outbox";
 import { parseTestFault } from "@/chef/testing";
 import { flushTraces, traceMetadata, tracingCallbacks } from "@/chef/tracing";
@@ -43,7 +44,6 @@ const sseHeaders = {
   Connection: "keep-alive",
   "X-Accel-Buffering": "no",
 };
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const withTimeout = <T>(p: Promise<T>, ms: number, what: string) =>
   Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${what} timed out after ${ms}ms`)), ms))]);
 const isDev = process.env.NODE_ENV !== "production";
@@ -151,11 +151,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
         return null;
       })
   ).then((r) => ((tLimitMs = ms() - tLimit0), r));
-  // the thread is loaded while the limiter answers (waiting briefly for a compaction still finishing)
+  // the thread is loaded while the limiter answers: first the previous turn of this chat must have finished saving
+  // (its response can end before its checkpoints are written), then a compaction still finishing gets a few seconds
   const stateP = graphPromise.then(async (g) => {
     const t = ms();
-    const compacting = compactionInFlight(threadId);
-    if (compacting) await Promise.race([compacting, sleep(4000)]);
+    const prev = await waitForPreviousTurn(threadId);
+    if (prev.waitedMs > 50 || prev.timedOut) {
+      console.log(`[chef:turn] chat=${chatId} waited ${prev.waitedMs}ms for the previous turn to finish saving${prev.timedOut ? " (gave up, going ahead)" : ""}`);
+    }
+    await waitForCompaction(threadId, 4000);
     const snap = await g.getState(threadConfig); // no timeout: a slow database must not cost the user their answer
     tStateMs = ms() - t;
     return snap;
@@ -316,10 +320,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
   const tGuardStart = ms();
   let preGuard: ReturnType<typeof runClassifiers> | undefined;
   if (!isResume && !staleProposal) {
-    const vals = snap.values as { messages?: BaseMessage[]; phase?: string };
+    const vals = snap.values as { messages?: BaseMessage[]; phase?: string; shownAgents?: ShownAgents };
     const lastAi = [...(vals.messages ?? [])].reverse().find((m) => m.type === "ai");
     const lastAiText = typeof lastAi?.content === "string" ? lastAi.content : "";
-    preGuard = runClassifiers(text.slice(0, 4000), lastAiText.slice(0, 500), vals.phase ?? "understand");
+    const shownNames = (vals.shownAgents?.agents ?? []).map((a) => a.name);
+    preGuard = runClassifiers(text.slice(0, 4000), lastAiText.slice(0, 500), vals.phase ?? "understand", shownNames);
     preGuard.catch(() => {});
   }
   const tReady = ms();
@@ -343,6 +348,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
 
   const stream = new ReadableStream({
     async start(controller) {
+      // from here until the graph has fully finished, the next message of this chat waits (see chef/turns.ts)
+      beginTurn(threadId, turnDone);
       let closed = false;
       const send = (event: string, data: unknown) => {
         if (data && typeof data === "object") record(log, event, data as Record<string, unknown>);
@@ -376,6 +383,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
       const store: ChefRequest = {
         convex,
         chatId,
+        turnId: messageId,
         lastUserText: text,
         gate: createGuardGate(),
         signal: req.signal,
@@ -469,9 +477,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
           path = "dropped";
           held = "";
           send("trace", { id: "agent", label: "Agent", status: "running" });
-          // search on the user's own words while the agent is still thinking (skipped when no search is needed)
+          // search on the user's own words while the agent is still thinking. Skipped when no search is needed, and
+          // for follow-ups ("yes compare", "compare those 3"): they are about agents already shown, not a new search
           const mode = store.signals?.searchMode ?? "task";
-          if (mode === "task") store.speculative = findAgents({ query: text, mode: "task" }).catch(() => null);
+          if (mode === "task" && !store.signals?.isFollowup && !isReferenceOnly(text)) {
+            store.speculative = findAgents({ query: text, mode: "task" }).catch(() => null);
+          }
         }
       }
 

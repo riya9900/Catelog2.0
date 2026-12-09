@@ -408,6 +408,33 @@ const tokenize = (s: string) =>
     .map((w) => (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w))
     .filter((w) => w.length >= 3 && !KEYWORD_STOP.has(w));
 
+/** Words that point back at agents already shown, or only say "do something with them": never a topic to search. */
+const REFERENCE_WORDS = new Set(
+  "compare comparison comparing versus vs those these them they both above previous earlier same one ones first second third fourth last it that this yes yeah yep sure okay ok go ahead do any detail details info more about tell explain difference differences between".split(" "),
+);
+const REFERENCE_RE = /\b(compare|comparison|versus|vs|those|these|them|both|the (first|second|third|last) one|that one|this one|yes|details?|difference)\b/i;
+
+/** The words of an ask that name a topic (a job, a field, a kind of agent), after filler and reference words. */
+const topicWords = (s: string) => tokenize(s).filter((w) => !REFERENCE_WORDS.has(w) && !/^\d+$/.test(w));
+
+/**
+ * True when the text only refers back to agents already shown ("compare those 3 agents", "yes compare", "details of
+ * the first one") and names no topic of its own: searching it would return random agents, so it must not be searched.
+ */
+export function isReferenceOnly(text: string): boolean {
+  return REFERENCE_RE.test(text) && topicWords(text).length === 0;
+}
+
+/** Said to the model when a search for a reference-only ask is refused. */
+const REFERENCE_FAIL =
+  "Not searched: this asks about agents the user has already been shown, not for new agents. " +
+  "Call get_agent_details with the exact names of the shown agents (the note about the agent cards on screen lists them; up to 3). " +
+  "If no agents were shown yet, ask the user what task the agents are for.";
+
+/** Said after a successful search, so "find X and compare them" finishes in one turn. */
+const COMPARE_NEXT =
+  " If the user's message also asks to compare these agents or see their details, call get_agent_details next with up to 3 of these names before answering.";
+
 /**
  * Task search without the meaning index, straight from Convex: tags the ask names count most, then words of the ask
  * found in the name, description and capabilities. Only agents that match something come back.
@@ -512,7 +539,7 @@ async function byTop(req: ChefRequest, query: string, limit: number, hosting: Ho
     ok: true,
     text:
       `The ${ranked.length} best rated ${hostLabel(hosting)}agents ${scope}, ${stars ? "highest star rating first" : "best first"}. The user sees them as selectable cards, so do not list them again; ` +
-      `say in a sentence or two which stands out and why (its rating and what its description says it does).\n` +
+      `say in a sentence or two which stands out and why (its rating and what its description says it does).${COMPARE_NEXT}\n` +
       ranked.map((a, i) => line(i + 1, a, rank(a, 1).reasons)).join("\n") +
       (degraded.has(req) ? `\n${DEGRADED_TASK_NOTE}` : ""),
     agents: ranked.map(toCard),
@@ -541,7 +568,7 @@ async function byTask(req: ChefRequest, query: string, limit: number, hosting: H
         ? `One agent is built for "${query}"; the others in the catalogue do different jobs. The user sees it as a card, so do not list it again; ` +
           `say in a sentence why it fits (from its description).\n`
         : `${ranked.length} ${hostLabel(hosting)}agents fit "${query}", ${byRating ? "highest rated first" : "best first"}; agents built for other jobs were left out. The user sees them as selectable cards ` +
-          `and picks one, so do not list them again; say in a sentence or two which looks best and why, based on what each description says it does.\n`) +
+          `and picks one, so do not list them again; say in a sentence or two which looks best and why, based on what each description says it does.${COMPARE_NEXT}\n`) +
       ranked.map((r, i) => line(i + 1, r.a, r.reasons)).join("\n") +
       (degraded.has(req) ? `\n${DEGRADED_TASK_NOTE}` : ""),
     agents: ranked.map((r) => toCard(r.a)),
@@ -569,6 +596,11 @@ export async function findAgents(rawArgs: unknown): Promise<FindAgentsResult> {
     // a card the user clicked beats whatever the model wrote
     const picked = parseSelection(req.lastUserText);
     if (picked) return await byName(req, picked, limit, true);
+    // "compare those 3", "yes compare": nothing to search for, the user means the cards already shown
+    if (isReferenceOnly(query) || (topicWords(query).length === 0 && isReferenceOnly(req.lastUserText))) {
+      console.log(`[chef:find_agents] refused a reference-only search: query="${query.slice(0, 80)}"`);
+      return fail(REFERENCE_FAIL);
+    }
     if (mode === "top") return await byTop(req, query, limit, hosting);
     return mode === "name" ? await byName(req, query, limit, false) : await byTask(req, query, limit, hosting);
   } catch (e) {

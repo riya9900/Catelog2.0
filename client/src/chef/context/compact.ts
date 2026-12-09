@@ -33,14 +33,47 @@ const running = (g.__chefCompacting ??= new Map<string, Promise<void>>());
 /** Threads whose summary is being written right now (UI only: lets the browser show a small "compacting" chip). */
 const summarizing = (g.__chefSummarizing ??= new Set<string>());
 
-/** True while this thread's summary is being written. */
-export function isSummarizing(threadId: string): boolean {
-  return summarizing.has(threadId);
+/**
+ * Compaction status is mirrored in Redis, so a request that lands on another server instance (Vercel) sees it too:
+ *  chef:compact:<thread>      the run's lock: set once a compaction is due and starting, until it ends
+ *  chef:summarizing:<thread>  set while the summary itself is being written (what the UI chip shows)
+ */
+const lockKey = (threadId: string) => `chef:compact:${threadId}`;
+const summarizingKey = (threadId: string) => `chef:summarizing:${threadId}`;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** True while this thread's summary is being written, on this instance or any other. */
+export async function isSummarizing(threadId: string): Promise<boolean> {
+  if (summarizing.has(threadId)) return true;
+  const redis = getRedis();
+  if (!redis) return false;
+  return !!(await redis.exists(summarizingKey(threadId)).catch(() => 0));
 }
 
-/** A compaction still running for this thread (the next turn waits briefly for it). */
+/** True while a compaction run is in progress for this thread, on this instance or any other. */
+export async function compactionRunning(threadId: string): Promise<boolean> {
+  if (running.has(threadId)) return true;
+  const redis = getRedis();
+  if (!redis) return false;
+  return !!(await redis.exists(lockKey(threadId)).catch(() => 0));
+}
+
+/** A compaction still running for this thread on this instance (the next turn waits briefly for it). */
 export function compactionInFlight(threadId: string): Promise<void> | undefined {
   return running.get(threadId);
+}
+
+/** Waits (at most `maxMs`) for a compaction of this thread to end, wherever it runs. Never throws. */
+export async function waitForCompaction(threadId: string, maxMs: number): Promise<void> {
+  const deadline = Date.now() + maxMs;
+  const here = running.get(threadId);
+  if (here) await Promise.race([here, sleep(maxMs)]);
+  while (Date.now() < deadline && (await compactionRunning(threadId))) await sleep(250);
+}
+
+/** Whether this thread is due for compaction (same test the compaction run applies). */
+export function compactionDue(values: { turnCount?: number; compactedAtTurn?: number } | undefined): boolean {
+  return (values?.turnCount ?? 0) - (values?.compactedAtTurn ?? 0) >= EVERY;
 }
 
 /** Fire-and-forget entry point: never throws, one run per thread at a time. */
@@ -81,16 +114,16 @@ function render(msgs: BaseMessage[]): string {
 
 const SYSTEM = `You compact the history of a chat between a user and Chef, the assistant of Catelog (a marketplace of AI agents that users find, compare and run with wallet credits).
 Return ONLY a JSON object with exactly these keys:
-{"summary": string, "important_points": string[], "facts": {"task": string|null, "budget": string|null, "chosen_agents": string[], "runs": [{"agent": string, "run_id": string|null, "status": string}]}}
+{"summary": string, "important_points": string[], "facts": {"task": string|null, "budget": string|null, "shown_agents": string[], "chosen_agents": string[], "runs": [{"agent": string, "run_id": string|null, "status": string}]}}
 - summary: at most 120 words, what happened and where things stand now.
 - important_points: at most 8 short facts the assistant must not forget (goals, constraints, preferences, decisions, what the user rejected).
-- facts: the current task, the budget if one was given, the agents the user picked, and every run with its id and status.
+- facts: the current task, the budget if one was given, the agents the assistant showed the user most recently (exact names, from the last search or comparison), the agents the user picked, and every run with its id and status.
 Merge the PREVIOUS SUMMARY with the new transcript. Keep exact agent names, run ids, credit amounts and numbers. From tool results keep only what matters later. Never invent anything.`;
 
 type Compacted = {
   summary?: string;
   important_points?: string[];
-  facts?: { task?: string | null; budget?: string | null; chosen_agents?: string[]; runs?: { agent?: string; run_id?: string | null; status?: string }[] };
+  facts?: { task?: string | null; budget?: string | null; shown_agents?: string[]; chosen_agents?: string[]; runs?: { agent?: string; run_id?: string | null; status?: string }[] };
 };
 
 function format(c: Compacted): { text: string; points: number } {
@@ -99,6 +132,7 @@ function format(c: Compacted): { text: string; points: number } {
   const facts = [
     f.task && `task: ${f.task}`,
     f.budget && `budget: ${f.budget}`,
+    f.shown_agents?.length && `agents shown last: ${f.shown_agents.join(", ")}`,
     f.chosen_agents?.length && `chosen agents: ${f.chosen_agents.join(", ")}`,
     f.runs?.length && `runs: ${f.runs.map((r) => `${r.agent ?? "?"} (${r.run_id ? `run ${r.run_id}, ` : ""}${r.status ?? "?"})`).join("; ")}`,
   ].filter(Boolean);
@@ -149,7 +183,10 @@ async function compact(graph: ChefGraph, config: Config, chatId: string): Promis
   const v = (snap.values ?? {}) as Values;
   const turnCount = v.turnCount ?? 0;
   const since = turnCount - (v.compactedAtTurn ?? 0);
-  if (since < EVERY) return;
+  if (since < EVERY) {
+    console.log(`[chef:compact] chat=${chatId} skipped: ${since}/${EVERY} turns since the last compaction`);
+    return;
+  }
   if (v.proposal || snap.tasks?.some((t) => (t.interrupts?.length ?? 0) > 0)) {
     console.log(`[chef:compact] chat=${chatId} skipped: an approval is pending`);
     return;
@@ -163,9 +200,10 @@ async function compact(graph: ChefGraph, config: Config, chatId: string): Promis
   if (old.length === 0) return;
 
   const redis = getRedis();
-  const lockKey = `chef:compact:${config.configurable.thread_id}`;
+  const lock = lockKey(config.configurable.thread_id);
+  const marker = summarizingKey(config.configurable.thread_id);
   if (redis) {
-    const got = await redis.set(lockKey, "1", { nx: true, ex: 120 }).catch(() => "OK");
+    const got = await redis.set(lock, "1", { nx: true, ex: 120 }).catch(() => "OK");
     if (!got) return; // another instance is on it
   }
 
@@ -176,6 +214,8 @@ async function compact(graph: ChefGraph, config: Config, chatId: string): Promis
       `(${transcript.length} chars), keeping the last ${KEEP_TURNS} turns verbatim`,
   );
   summarizing.add(config.configurable.thread_id);
+  // visible to every instance (the UI chip may be asked for on another one)
+  await redis?.set(marker, "1", { ex: 90 }).catch(() => {});
   try {
     const result = await summarize(v.summary ?? "", transcript);
 
@@ -202,6 +242,6 @@ async function compact(graph: ChefGraph, config: Config, chatId: string): Promis
     );
   } finally {
     summarizing.delete(config.configurable.thread_id);
-    if (redis) await redis.del(lockKey).catch(() => {});
+    if (redis) await redis.del(marker, lock).catch(() => {});
   }
 }

@@ -86,6 +86,8 @@ export type ChefRequest = {
   convex: ConvexHttpClient;
   /** The chat this turn belongs to (proposals and the runs they start are tied to it). */
   chatId?: string;
+  /** The user message this turn answers: groups the agent cards shown in one turn (see ShownAgents). */
+  turnId?: string;
   /** What the human actually typed this turn (after the regex clean-up). Tools trust this over anything the model passes in. */
   lastUserText: string;
   /** Sends a live event to the user's browser (e.g. a "notice" toast) while a tool is still working. */

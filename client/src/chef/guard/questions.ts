@@ -48,7 +48,7 @@ export const GUARD_QUESTIONS: DecisionQuestion[] = [
     type: "predicate",
     name: "is_followup",
     instructions:
-      "Is the USER MESSAGE a short follow-up that only makes sense with the ASSISTANT'S LAST MESSAGE (an answer, a choice, a confirmation such as 'yes', 'run it', 'the first one')?",
+      "Is the USER MESSAGE a short follow-up that only makes sense with the ASSISTANT'S LAST MESSAGE or the AGENTS ON SCREEN (an answer, a choice, a confirmation such as 'yes', 'run it', 'the first one', or a request about agents already shown such as 'compare those', 'compare them', 'details of the second one')?",
   },
   {
     type: "predicate",
@@ -80,16 +80,22 @@ export const GUARD_QUESTIONS: DecisionQuestion[] = [
     choices: [
       { value: "task", description: "Describes a job to get done, so agents built for that job should be searched." },
       { value: "name", description: "Names a specific agent, even approximately, so that agent should be looked up by name." },
-      { value: "none", description: "No search needed: chit-chat, a follow-up, a question about runs, or a confirmation." },
+      {
+        value: "none",
+        description:
+          "No search needed: chit-chat, a follow-up, a question about runs, a confirmation, or a request about agents already on screen " +
+          "('compare those 3', 'yes compare', 'details of the first one'), which needs their details, not a new search.",
+      },
     ],
   },
 ];
 
 /** The text the Decisions model reads: the user's message with just enough context to judge follow-ups. */
-export function guardInput(message: string, lastAssistant: string, phase: string): string {
+export function guardInput(message: string, lastAssistant: string, phase: string, shownAgents: string[] = []): string {
   return [
     `CONVERSATION STAGE: ${phase}`,
     `ASSISTANT'S LAST MESSAGE: ${lastAssistant || "(none: this is the first message)"}`,
+    `AGENTS ON SCREEN: ${shownAgents.length ? shownAgents.slice(0, 10).join(", ") : "(none)"}`,
     `USER MESSAGE: ${message}`,
   ].join("\n\n");
 }

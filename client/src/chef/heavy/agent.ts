@@ -5,10 +5,11 @@ import { AIMessage, type AIMessageChunk, type BaseMessage, SystemMessage, ToolMe
 import { Command, StateSchema } from "@langchain/langgraph";
 import { z } from "zod";
 import { api } from "../../../convex/_generated/api";
-import { chefModelId, PendingProposal } from "../state";
+import { chefModelId, PendingProposal, shownAgentsChannel, type ShownAgents } from "../state";
 import { HEAVY_SYSTEM_PROMPT } from "./prompt";
 import { CHEF_TOOLS, runTool, TOOL_POLICY, type ToolRun } from "../tools";
 import { chefRequest, toolSignal, type ChefRequest, type HeavyEvent } from "../tools/context";
+import { parseSelection } from "../tools/selection";
 
 /**
  * The tool-using agent: a LangChain `createAgent` ReAct loop, added to the outer graph as the "heavy" subgraph,
@@ -31,8 +32,14 @@ const AgentState = new StateSchema({
   proposal: PendingProposal.nullable().default(null),
   hardened: z.boolean().default(false),
   summary: z.string().default(""),
+  shownAgents: shownAgentsChannel(),
 });
-type AgentStateValues = { proposal: z.infer<typeof PendingProposal> | null; hardened: boolean; summary: string };
+type AgentStateValues = {
+  proposal: z.infer<typeof PendingProposal> | null;
+  hardened: boolean;
+  summary: string;
+  shownAgents?: ShownAgents;
+};
 
 // ─── helpers ───
 
@@ -218,9 +225,23 @@ async function chatRunNote(req: ChefRequest): Promise<string> {
   }
 }
 
+/** What "those", "them", "the first one" mean: the cards on the user's screen, numbered as they appear. */
+function shownNote(shown: ShownAgents | undefined): string {
+  if (!shown || shown.agents.length === 0) return "";
+  const list = shown.agents.map((a, i) => `${i + 1}. ${a.name}${a.hosting === "self_hosted" ? " (self-hosted)" : ""}`).join("\n");
+  return (
+    `Agent cards on the user's screen now (from your last search, in order):\n${list}\n` +
+    (shown.picked ? `The user picked "${shown.picked}".\n` : "") +
+    `When the user refers to these ("those", "them", "these 3", "both", "the first one", "compare them", "yes compare"), they mean these agents: ` +
+    `call get_agent_details with their exact names (up to 3; ask which ones if more were shown and the user did not say). Do not call find_agents again for them.`
+  );
+}
+
 /** Dynamic, per-turn context. Sent AFTER the history so the cached prefix (system prompt, summary, history) stays stable. */
-async function turnNote(req: ChefRequest | undefined, hardened: boolean): Promise<string> {
+async function turnNote(req: ChefRequest | undefined, hardened: boolean, shown?: ShownAgents): Promise<string> {
   const out: string[] = [];
+  const screen = shownNote(shown);
+  if (screen) out.push(screen);
   if (req) {
     req.turn.runNote ??= chatRunNote(req);
     const note = await req.turn.runNote;
@@ -352,9 +373,20 @@ const toolRuntime = createMiddleware({
       durationMs: Date.now() - started,
       attempts,
     });
+    /** The cards this call put on screen, for the shownAgents state key (code writes it, never the model). */
+    let shownUpdate: ShownAgents | null = null;
     if (res.agents?.ok && res.agents.agents.length > 0) {
       const label = typeof (shown as { query?: unknown }).query === "string" ? String((shown as { query?: string }).query).slice(0, 60) : undefined;
       emit({ t: "agents", id, step, needsChoice: res.agents.needsChoice, preselect: res.agents.preselect, label, agents: res.agents.agents });
+      const picked = store ? parseSelection(store.lastUserText) : null;
+      shownUpdate = picked
+        ? // a card click: the other cards are still on screen, only the pick is new
+          { turnId: store?.turnId ?? "", agents: [], picked }
+        : {
+            turnId: store?.turnId ?? id,
+            agents: res.agents.agents.map((a) => ({ name: a.name, slug: a.slug, ...(a.hosting ? { hosting: a.hosting } : {}) })),
+            picked: null,
+          };
     }
     if (res.skills?.ok && res.skills.skills.length > 0) emit({ t: "skills", id, step, skills: res.skills.skills });
     if (res.runs && res.runs.length > 0) emit({ t: "runs", id, step, runs: res.runs });
@@ -371,7 +403,9 @@ const toolRuntime = createMiddleware({
         },
       });
     }
-    return new ToolMessage({ content: res.text, tool_call_id: id, name, status: res.ok ? "success" : "error" });
+    const message = new ToolMessage({ content: res.text, tool_call_id: id, name, status: res.ok ? "success" : "error" });
+    if (shownUpdate) return new Command({ update: { shownAgents: shownUpdate, messages: [message] } });
+    return message;
   },
 });
 
@@ -394,7 +428,8 @@ async function execute(name: string, args: unknown, id: string, step: number, st
   if (name === "find_agents" && step === 0 && store?.speculative) {
     const a = (args ?? {}) as { query?: string; mode?: string };
     const spec = await store.speculative.catch(() => null);
-    if (spec && a.mode !== "name" && sameAsk(String(a.query ?? ""), store.lastUserText)) {
+    // only a successful speculative search is reused: a refused or failed one is run again on the model's own call
+    if (spec?.ok && a.mode !== "name" && sameAsk(String(a.query ?? ""), store.lastUserText)) {
       console.log(`[chef:agent] chat=${store.chatId} reused speculative search`);
       return { ok: spec.ok, text: spec.text, agents: spec };
     }
@@ -419,7 +454,7 @@ const streamingModel = createMiddleware({
     if (state.summary) {
       prefix.push(new SystemMessage(`Summary of the earlier conversation (older messages were compacted away):\n${state.summary}`));
     }
-    const note = await turnNote(store, state.hardened);
+    const note = await turnNote(store, state.hardened, state.shownAgents);
     const input = [...prefix, ...window(request.messages), ...(note ? [new SystemMessage(note)] : [])];
 
     // simple turns (one lookup) run on the instant model; anything bigger, or a turn that grew, on the heavy model

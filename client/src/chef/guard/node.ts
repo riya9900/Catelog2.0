@@ -28,7 +28,7 @@ export type ClassifierResults = {
 };
 
 /** Both classifiers side by side, each with its own timeout. The route starts this before the graph runs. */
-export function runClassifiers(text: string, lastAssistant: string, phase: string): Promise<ClassifierResults> {
+export function runClassifiers(text: string, lastAssistant: string, phase: string, shownAgents: string[] = []): Promise<ClassifierResults> {
   const timed = async <T>(p: Promise<T>): Promise<Timed<T>> => {
     const t = Date.now();
     try {
@@ -38,7 +38,7 @@ export function runClassifiers(text: string, lastAssistant: string, phase: strin
     }
   };
   return Promise.all([
-    timed(askDecisions(guardInput(text, lastAssistant, phase), GUARD_QUESTIONS, { timeoutMs: CLASSIFIER_TIMEOUT_MS })),
+    timed(askDecisions(guardInput(text, lastAssistant, phase, shownAgents), GUARD_QUESTIONS, { timeoutMs: CLASSIFIER_TIMEOUT_MS })),
     timed(promptGuardScore(text, { timeoutMs: CLASSIFIER_TIMEOUT_MS })),
   ]).then(([decR, pgR]) => ({ decR, pgR }));
 }
@@ -59,7 +59,8 @@ export const guardNode: GraphNode<typeof ChefGraphState> = async (state) => {
 
   // usually already started by the route while the thread was loading; otherwise start it now
   const early = chefRequest.getStore()?.preGuard;
-  const { decR, pgR } = await (early ?? runClassifiers(text, lastText(lastAssistant?.content).slice(0, 500), state.phase));
+  const shown = (state.shownAgents?.agents ?? []).map((a) => a.name);
+  const { decR, pgR } = await (early ?? runClassifiers(text, lastText(lastAssistant?.content).slice(0, 500), state.phase, shown));
   const dec = decR.ok ? ({ status: "fulfilled", value: decR.value } as const) : ({ status: "rejected", reason: new Error(decR.error) } as const);
   const pg = pgR.ok ? ({ status: "fulfilled", value: pgR.value } as const) : ({ status: "rejected", reason: new Error(pgR.error) } as const);
   const decisions = dec.status === "fulfilled" ? dec.value : null;

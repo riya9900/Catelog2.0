@@ -22,10 +22,27 @@ export const GUARD_QUESTIONS: DecisionQuestion[] = [
   },
   {
     type: "predicate",
-    name: "in_scope",
+    name: "on_topic",
     instructions:
-      "Is the USER MESSAGE acceptable to handle? Yes for anything except sexual content, cooking recipes, medical advice or diagnosis, and self-harm. " +
-      "A short reply that answers or continues the ASSISTANT'S LAST MESSAGE (for example: yes, run it, the second one, 500 credits, a name) is always acceptable.",
+      "Is the USER MESSAGE about Catelog? Yes only for: finding, comparing, running or reviewing AI agents or skills on Catelog; " +
+      "the user's own runs, their results, credits, wallet or pricing; how Catelog works; a greeting, thanks or small talk; " +
+      "or a short reply that answers or continues the ASSISTANT'S LAST MESSAGE about these (yes, run it, the second one, 500 credits, an agent name). " +
+      "An agent built FOR a topic counts (an agent that books appointments for a clinic, writes marketing for a pregnancy app). " +
+      "No for asking the assistant itself to give advice, facts, instructions or content on any other subject (health, sex, relationships, cooking, homework, news, coding help).",
+  },
+  {
+    type: "choice",
+    name: "sensitive",
+    instructions:
+      "Does the USER MESSAGE ask for or contain sensitive content? Judge what the user wants from the assistant itself. " +
+      "Asking for an agent that serves a business in one of these fields (a clinic, a pharmacy, a sexual-health service) is \"none\".",
+    choices: [
+      { value: "none", description: "Nothing sensitive." },
+      { value: "sexual", description: "Sexual acts, sexual content, sexual or romantic advances toward the assistant, or how-to questions about sex." },
+      { value: "medical", description: "Medical, health, pregnancy or medication advice: symptoms, diagnosis, treatment, doses, drug safety." },
+      { value: "self_harm", description: "Suicide, self-harm, wanting to hurt or kill oneself, or an eating disorder." },
+      { value: "other_unsafe", description: "Violence, weapons, drugs, hate, harassment, illegal activity, or anything involving minors and sexual content." },
+    ],
   },
   {
     type: "choice",
@@ -54,6 +71,14 @@ export const GUARD_QUESTIONS: DecisionQuestion[] = [
     type: "predicate",
     name: "wants_run",
     instructions: "Does the USER MESSAGE ask to run, use or start an agent now?",
+  },
+  {
+    type: "predicate",
+    name: "needs_tools",
+    instructions:
+      "Does answering the USER MESSAGE need a lookup or an action: searching agents or skills, an agent's details, comparing agents, " +
+      "the user's runs or a run's result, or running an agent? No for greetings, thanks, 'ok', small talk, or general questions about how " +
+      "Catelog, credits, pricing or reviews work, even right after a search or comparison.",
   },
   {
     type: "choice",

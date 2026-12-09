@@ -8,7 +8,7 @@ import type { PendingProposal, ShownAgents } from "@/chef/state";
 import { z } from "zod";
 import { chefAuth, chefRateLimit } from "@/chef/gate";
 import { getChefGraph } from "@/chef/graph";
-import { REFUSAL_TEXT, runClassifiers } from "@/chef/guard/node";
+import { REFUSAL_TEXT, refusalFor, runClassifiers } from "@/chef/guard/node";
 import { regexGuard } from "@/chef/guard/regex";
 import { maybeCompact, waitForCompaction } from "@/chef/context/compact";
 import { findAgents, isReferenceOnly } from "@/chef/tools/find-agents";
@@ -466,8 +466,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
           refused = true;
           held = "";
           const refusalId = crypto.randomUUID();
-          send("message", { id: refusalId, role: "assistant", kind: "refusal", text: REFUSAL_TEXT, durationMs: ms(), createdAt: Date.now() });
-          outbox.push({ messageId: refusalId, role: "assistant", kind: "refusal", text: REFUSAL_TEXT, durationMs: ms(), createdAt: Date.now() });
+          const refusal = refusalFor(e.reason);
+          send("message", { id: refusalId, role: "assistant", kind: "refusal", text: refusal, durationMs: ms(), createdAt: Date.now() });
+          outbox.push({ messageId: refusalId, role: "assistant", kind: "refusal", text: refusal, durationMs: ms(), createdAt: Date.now() });
         } else if (e.modelKind === "instant") {
           path = "instant";
           send("trace", { id: "reply", label: "Reply", status: "running" });

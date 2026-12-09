@@ -381,6 +381,31 @@ export default defineSchema({
     decidedAt: v.optional(v.number()),
   }).index("by_proposal", ["proposalId"]),
 
+  // Thumbs up/down on a chef reply, with a snapshot of the exchange, for admin review and (later) evals.
+  // One row per user per reply: voting again updates it, un-voting deletes it. Nothing here is read by the agent.
+  chef_feedback: defineTable({
+    chatId: v.string(),
+    userId: v.string(),
+    /** The assistant reply that was voted on (chat_messages.messageId). */
+    messageId: v.string(),
+    vote: v.union(v.literal("up"), v.literal("down")),
+    /** Snapshots at vote time, so later edits, rewinds or deletes of the chat don't lose what was judged. */
+    replyText: v.string(),
+    userMessageId: v.optional(v.string()),
+    userText: v.optional(v.string()),
+    /** That turn's trace JSON (guard verdict, model, tool calls and timings), as saved on the user message. */
+    trace: v.optional(v.string()),
+    /** LangSmith thread (the chat id) to open the full trace. */
+    langsmithThreadId: v.string(),
+    /** Optional reason the user typed (not collected by the UI yet). */
+    comment: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_user_message", ["userId", "messageId"])
+    .index("by_chat", ["chatId"])
+    .index("by_vote_time", ["vote", "updatedAt"]),
+
   // For daily stats store.
   agent_stats_daily: defineTable({
     agentId: v.id("agents"),

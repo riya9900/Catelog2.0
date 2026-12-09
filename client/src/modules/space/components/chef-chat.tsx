@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { Check, Copy, RotateCcw, ThumbsDown, ThumbsUp, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -595,9 +595,36 @@ function ErrorBubble({ message, detail, onRetry, disabled }: { message: string; 
 const iconBtn =
   "inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 
-/** Under a finished reply: time taken, copy, rewind, like and dislike (the votes are a UI demo, not saved). */
-function ReplyFooter({ m, onRewind }: { m: ChatMsg; onRewind?: () => void }) {
-  const [vote, setVote] = useState<"up" | "down" | null>(null);
+/**
+ * Under a finished reply: time taken, copy, rewind, like and dislike. A vote is saved to Convex (chef_feedback) in the
+ * background: the button flips at once and nothing waits on the save; a failed save is only logged.
+ */
+function ReplyFooter({
+  m,
+  chatId,
+  savedVote,
+  onRewind,
+}: {
+  m: ChatMsg;
+  chatId?: string | null;
+  savedVote?: "up" | "down";
+  onRewind?: () => void;
+}) {
+  const [vote, setVoteState] = useState<"up" | "down" | null>(savedVote ?? null);
+  // the saved vote arrives after the first render (reload): adopt it unless the user already clicked
+  const touched = useRef(false);
+  useEffect(() => {
+    if (!touched.current && savedVote) setVoteState(savedVote);
+  }, [savedVote]);
+  const saveVote = useMutation(api.chefFeedback.vote);
+  const setVote = (next: "up" | "down" | null) => {
+    touched.current = true;
+    setVoteState(next);
+    if (!chatId) return;
+    void saveVote({ chatId, messageId: m.id, vote: next, replyText: m.text.slice(0, 20_000) }).catch((e) =>
+      console.warn("[chef] saving the vote failed:", e instanceof Error ? e.message : e),
+    );
+  };
   return (
     <MessageFooter className="mt-1 gap-1">
       {m.durationMs !== undefined && (
@@ -672,6 +699,8 @@ export function ChefMessages({
   rewindDisabled?: boolean;
 }) {
   const last = messages.at(-1);
+  /** This user's saved thumbs in this chat (messageId -> vote), so a reload shows them. */
+  const votes = useQuery(api.chefFeedback.forChat, chatId ? { chatId } : "skip");
   // checking / reasoning and nothing said back yet
   const waiting = busy && last?.role === "user";
   const end = useRef<HTMLDivElement>(null);
@@ -747,6 +776,8 @@ export function ChefMessages({
               {m.kind !== "run_done" && !(busy && m.id === last?.id && m.durationMs === undefined) && (
                 <ReplyFooter
                   m={m}
+                  chatId={chatId}
+                  savedVote={votes?.[m.id]}
                   onRewind={
                     onRewind && !busy && !rewindDisabled && askedBy.get(m.id)
                       ? () => onRewind(askedBy.get(m.id) as ChatMsg)

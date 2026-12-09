@@ -208,6 +208,8 @@ export const ChefGraphState = new StateSchema({
   proposal: PendingProposal.nullable().default(null),
   /** Set by the guard on every turn: true means the turn is refused and no further step runs. */
   blocked: z.boolean().default(false),
+  /** Why the guard refused this turn (picks the fixed reply: self-harm and "try again" have their own). */
+  blockReason: z.string().default(""),
   /** Which model answers this turn (chosen by the guard). */
   modelKind: z.enum(["instant", "heavy"]).default("heavy"),
   /** The instant model's answer, produced in parallel with the guard and kept only if the guard allows it. */

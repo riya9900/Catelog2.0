@@ -5,7 +5,7 @@ import { useState, useRef, useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChefBottomInput } from "./chef-bottom-input";
 import { useRouter } from "next/navigation";
-import { ChefMessages, useChefChat, type ChatMsg } from "./chef-chat";
+import { ChefMessages, chefPhase, useChefChat, type ChatMsg } from "./chef-chat";
 import { ChefChatActions } from "./chef-chat-actions";
 import { PipelinePanelContext } from "./chef-pipeline-context";
 import { usePipelineHost } from "./chef-pipeline-host";
@@ -451,6 +451,7 @@ export function SpaceChefMascot({ chatId }: { chatId?: string }) {
           onStop={chat.stop}
           prefill={prefill}
           wide={split}
+          phase={chefPhase(chat.messages, chat.blocks, chat.busy)}
           lockedReason={
             chat.openProposal
               ? "Confirm or deny the agent run above to continue"

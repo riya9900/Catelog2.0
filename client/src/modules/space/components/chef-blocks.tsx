@@ -211,7 +211,7 @@ const TOOL_LABELS: Record<
   load_skill: {
     queued: "Load a skill",
     running: "Loading a skill…",
-    done: (a) => (a.name === "pipeline-creation" ? "Loaded the pipeline skill" : `Loaded the ${String(a.name ?? "")} skill`),
+    done: (a) => `Skill (${String(a.name ?? "")}) activated`,
     failed: "Failed to load the skill",
   },
   pipeline_find_agents: {

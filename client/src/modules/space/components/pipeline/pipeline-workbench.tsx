@@ -2,7 +2,7 @@
 
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
-import { ExternalLink, Play, Square, Workflow, X } from "lucide-react";
+import { ExternalLink, Play, Square, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,8 @@ import { api } from "../../../../../convex/_generated/api";
 import { flattenSchema, type Compat, type FlatField, type Mapping } from "../../../../../convex/lib/pipelineIO";
 import { openRun } from "../runs/run-store";
 import { AgentPicker } from "./agent-picker";
-import { CreditBadge, fmtNum } from "./credit-badge";
+import { CreditIcon, Credits, HOLD_HINT, fmtNum } from "./credit-badge";
+import { IsoInputIcon } from "./pipeline-flow";
 import { PipelineCanvas, type CanvasHandle } from "./pipeline-canvas";
 import { PipelineFlow } from "./pipeline-flow";
 import { upstreamFields, type AgentCard, type Step, type StepStatus } from "./types";
@@ -176,7 +177,12 @@ export function PipelineWorkbench({ pipelineId, chatId, onClose }: { pipelineId:
           ) : (
             <>
               {view.steps.length} step{view.steps.length === 1 ? "" : "s"}
-              {view.maxCredits !== null && <CreditBadge value={view.maxCredits} prefix="up to" />}
+              {view.maxCredits !== null && (
+                <>
+                  <span>·</span>
+                  <Credits value={view.maxCredits} title={HOLD_HINT} className="text-foreground" />
+                </>
+              )}
               {!view.ready && view.steps.length > 0 && <span className="text-amber-700 dark:text-amber-300">· {missing} field{missing === 1 ? "" : "s"} missing</span>}
               {detail && (
                 <span className="text-muted-foreground">
@@ -204,7 +210,11 @@ export function PipelineWorkbench({ pipelineId, chatId, onClose }: { pipelineId:
             ) : (
               <Button size="sm" disabled={!view?.ready || starting} onClick={run} className="bg-violet-600 text-white hover:bg-violet-700">
                 {starting ? <Spinner className="size-3.5" /> : <Play className="size-3.5" />} Run
-                {view?.ready && view.maxCredits !== null ? ` · up to ${fmtNum(view.maxCredits)}` : ""}
+                {view?.ready && view.maxCredits !== null && (
+                  <span title={HOLD_HINT} className="inline-flex items-center gap-1 tabular-nums">
+                    · <CreditIcon /> {fmtNum(view.maxCredits)} credits
+                  </span>
+                )}
               </Button>
             )}
           </>
@@ -259,9 +269,7 @@ function PanelShell({
     <div className="flex h-full min-h-0 w-full flex-col bg-background">
       <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-200">
-            <Workflow className="size-4" />
-          </span>
+          <IsoInputIcon className="size-8 shrink-0" />
           <div className="min-w-0">
             {onRename ? (
               <input

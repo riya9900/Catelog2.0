@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { PixelStatus, type ChefPhase } from "./chef-pixel-status";
 import { Tip } from "./tip";
 import { motion } from "framer-motion";
 import { ArrowUp, Mic, Plus, Square } from "lucide-react";
@@ -15,7 +16,10 @@ export function ChefBottomInput({
   onStop,
   prefill,
   wide = false,
+  phase = null,
 }: {
+  /** The chef's live status (thinking / responding / building): a small animated icon at the start of the input. */
+  phase?: ChefPhase | null;
   /** Split view: the composer fills its column instead of a centred max width. */
   wide?: boolean;
   onSubmit: (text: string) => void;
@@ -75,6 +79,11 @@ export function ChefBottomInput({
               <Plus className="size-4" />
             </button>
           </Tip>
+          {phase && (
+            <span className="flex size-5 shrink-0 items-center justify-center">
+              <PixelStatus phase={phase} size={13} />
+            </span>
+          )}
           <input
             ref={ref}
             value={text}

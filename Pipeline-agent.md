@@ -79,17 +79,6 @@ Rules for every tool: names not ids, short replies, errors that say what to fix,
 - [x] Trace event `{t: "mode", mode}` and the "Cooking mode activated" badge.
 - **Check:** `pnpm chef:test` (offline logic) and `pnpm chef:test-mode` (live: the 8 prompts, must-not-switch cases, in-mode edits, exits). The live run needs the API keys.
 
-### Phase 3: Pipeline tools
-- [ ] The six tools in their own file, plus timeouts and retries in `TOOL_POLICY`.
-- [ ] `pipeline_find_agents` reuses the find-agents search plus `pipeline.candidates` ranking.
-- [ ] `pipeline_run` doesn't start anything: it shows the Run button and ends the turn.
-- **Check:** tests 1, 2, 5 end to end with demo agents (Lead Scout, outreach).
-
-### Phase 4: UI
-- [ ] Split view with the pipeline panel on the right (reuse the builder canvas, step cards and Run/Stop).
-- [ ] Cooking mode badge in the trace; small summary card in the chat.
-- [ ] Panel follows `pipelineId` live; survives a refresh.
-- **Check:** build → fill → run → stop → refresh mid-run → results summary.
 
 ### Phase 5: Evals and polish
 - [ ] Add the test set below to the Chef evals (switching, tool order, fields filled, never auto-runs).
@@ -131,3 +120,25 @@ Expected for every test: **switches to Cooking mode**, searches one role per ste
 - "Stop it" (while running) → `pipeline_stop`.
 - "What did it find?" (after a run) → `pipeline_results` + a summary.
 - "Thanks, that's all" / "exit pipeline mode" → `ends_pipeline`, a quiet "Back to normal chat" line shows.
+
+=================================
+
+Updated phases
+
+Phase 3.
+
+[ ] Skill system: registry, load_skill, dynamic tool binding, both entry paths, Chef prompt skills list.
+[ ] SKILL.md, absorbing pipeline-prompt.ts.
+[ ] Six tools in tools/pipeline/, with the TOOL_POLICY retries above.
+[ ] pipeline.fit query.
+[ ] Prompt lines on pipelines.
+Check: tests 1, 2 and 5 end to end with demo agents, plus "run it" calls pipeline_run and never propose_run.
+
+Phase 4.
+
+[ ] PipelineWorkbench extraction.
+[ ] Split view with motion.
+[ ] Sidebar collapse and restore.
+[ ] Full-width chat in split view.
+[ ] Reopen after a refresh.
+Check: unchanged (build → fill → run → stop → refresh mid-run → results summary).

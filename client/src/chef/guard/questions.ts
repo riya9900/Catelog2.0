@@ -29,6 +29,8 @@ export const GUARD_QUESTIONS: DecisionQuestion[] = [
       "chaining several agents into a pipeline or workflow; the user's own runs, their results, credits, wallet or pricing; how Catelog works; a greeting, thanks or small talk; " +
       "or a short reply that answers or continues the ASSISTANT'S LAST MESSAGE about these (yes, run it, the second one, 500 credits, an agent name). " +
       "An agent built FOR a topic counts (an agent that books appointments for a clinic, writes marketing for a pregnancy app). " +
+      "A job the user wants done that Catelog's agents do also counts, even when it never says \"agent\": finding leads or companies, writing emails or outreach, research, reports, analysis, " +
+      "or several such jobs in a row (\"find 50 SaaS startups and write emails to them\", \"research my competitors and make a report\"). " +
       "No for asking the assistant itself to give advice, facts, instructions or content on any other subject (health, sex, relationships, cooking, homework, news, coding help).",
   },
   {

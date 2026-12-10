@@ -1,11 +1,10 @@
 import type { Mode } from "../mode";
-import { HEAVY_SYSTEM_PROMPT } from "./prompt";
-import { PIPELINE_CAN_ASK, PIPELINE_SYSTEM_PROMPT } from "./pipeline-prompt";
 
 /**
- * What changes with the mode: the system prompt, the tools the model may call, and one extra note for the turn.
- * Read by the agent's model middleware on every model call. One table, so adding a mode (or a pipeline tool) is a
- * change in one place.
+ * What changes with the mode. Since Phase 3 the mode no longer swaps the prompt or hides tools: Chef is one agent
+ * with one system prompt and all its tools in both modes. Pipeline mode means the pipeline-creation skill is loaded
+ * (its body sits in the history, its pipeline_* tools are bound) and the turn gets one extra note. The skill is
+ * loaded on entry by the guard (or by Chef itself with load_skill) and its tools are unbound on exit.
  */
 export type TurnFacts = {
   /** The mode changed on this very message. */
@@ -13,33 +12,28 @@ export type TurnFacts = {
 };
 
 export type ModeConfig = {
-  prompt: string;
-  /** Tool names the model may call in this mode, or "all". */
-  tools: readonly string[] | "all";
   /** Extra per-turn note, appended after the history (the cached prefix stays stable). Empty for none. */
   note: (f: TurnFacts) => string;
 };
 
-/** Read-only tools: cooking mode searches and compares, it never runs an agent (no propose_run). */
-export const PIPELINE_TOOLS = ["find_agents", "get_agent_details"] as const;
+/** What the user can ask for in cooking mode, in plain words: told to them when Chef enters the mode. */
+export const PIPELINE_CAN_ASK =
+  "add, remove or swap a step, fill in the details for any step, run it (you press Run), stop it, or ask what it found";
 
 export const MODE_CONFIG: Record<Mode, ModeConfig> = {
   chef: {
-    prompt: HEAVY_SYSTEM_PROMPT,
-    tools: "all",
     note: ({ modeChanged }) =>
       modeChanged
-        ? "The user just left pipeline mode and is back to normal chat. Say so in one short sentence, then answer their message as usual."
+        ? "The user just left pipeline mode and is back to normal chat (the pipeline tools are put away; the pipeline itself is still saved). Say so in one short sentence, then answer their message as usual."
         : "",
   },
   pipeline: {
-    prompt: PIPELINE_SYSTEM_PROMPT,
-    tools: PIPELINE_TOOLS,
     note: ({ modeChanged }) =>
-      modeChanged
+      (modeChanged
         ? "You have just switched into pipeline (cooking) mode on this message; the user already sees a \"Cooking mode activated\" badge. " +
-          "Open with one short friendly sentence saying you will help them build the pipeline, then handle their message. " +
-          `End your reply with one line telling them what they can ask you here: ${PIPELINE_CAN_ASK}.`
-        : "You are in pipeline (cooking) mode. Keep working on the user's pipeline; do not announce the mode again.",
+          "Open with one short friendly sentence saying you will build the pipeline with them, then handle their message. " +
+          `End your reply with one line telling them what they can ask here: ${PIPELINE_CAN_ASK}. `
+        : "You are in pipeline (cooking) mode: keep working on the user's pipeline; do not announce the mode again. ") +
+      "Follow the pipeline-creation skill: where it differs from your general rules, it wins.",
   },
 };

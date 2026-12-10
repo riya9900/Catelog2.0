@@ -424,6 +424,15 @@ export function useChefChat(chatId: string | null) {
             const p = payload as Omit<Extract<Block, { kind: "mode" }>, "kind">;
             putBlock({ kind: "mode", ...p });
           }
+          if (event === "pipeline_pick") {
+            const p = payload as Omit<Extract<Block, { kind: "pipeline_pick" }>, "kind">;
+            putBlock({ kind: "pipeline_pick", ...p });
+          }
+          if (event === "pipeline") {
+            const p = payload as Omit<Extract<Block, { kind: "pipeline" }>, "kind">;
+            // the same pipeline in one message is one chip: a later event (e.g. Run is ready) updates it
+            putBlock({ kind: "pipeline", ...p }, (old) => (old.kind === "pipeline" ? { ...old, ...p, runReady: old.runReady || p.runReady } : old));
+          }
           if (event === "runs") {
             const p = payload as Omit<Extract<Block, { kind: "runs" }>, "kind">;
             putBlock({ kind: "runs", ...p });
@@ -740,7 +749,10 @@ export function ChefMessages({
   onAnswer,
   onRewind,
   rewindDisabled,
+  wide = false,
 }: {
+  /** Split view (pipeline panel open): use the whole column, no centred max width. */
+  wide?: boolean;
   chatId: string | null;
   /** Approve or deny on a run approval card. */
   onAnswer: (a: HitlAnswer) => Promise<boolean>;
@@ -783,7 +795,7 @@ export function ChefMessages({
   }, [messages]);
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-1.5! px-1 pb-4 -mt-4!">
+    <div className={`flex w-full flex-col gap-1.5! px-1 pb-4 -mt-4! ${wide ? "" : "mx-auto max-w-4xl"}`}>
       {messages.map((m) =>
         m.role === "user" ? (
           <div key={m.id} className="flex flex-col gap-2!">

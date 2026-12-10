@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyOpsCore, setInputsCore, summaryCore, type AgentLite, type PipelineDb, type StoredPipeline } from "./pipelineOps";
+import { applyOpsCore, runPayloadCore, setInputsCore, summaryCore, type AgentLite, type PipelineDb, type StoredPipeline } from "./pipelineOps";
 
 const S = (properties: object, required: string[] = []) => JSON.stringify({ type: "object", properties, required });
 const str = (description?: string) => ({ type: "string", ...(description ? { description } : {}) });
@@ -193,4 +193,20 @@ test("summary warns about an unreachable step and an unavailable agent", async (
   AGENTS.find((a) => a.slug === "research")!.status = "active";
   assert.equal(s.steps[0].available, false);
   assert.equal(s.ready, false);
+});
+
+test("runPayload: refuses until ready, then sends typed values with defaults", async () => {
+  const { db } = memDb();
+  const p = ok(await applyOpsCore(db, "u1", { ops: [{ op: "add", slug: "leads" }, { op: "add", slug: "outreach" }] })).pipeline;
+  const early = await runPayloadCore(db, "u1", p.id);
+  assert.equal(early.ok, false);
+  assert.equal((early as { code: string }).code, "NOT_READY");
+  assert.match((early as { message: string }).message, /LeadScout needs industry/);
+  ok(await setInputsCore(db, "u1", { pipelineId: p.id, stepId: "s1", values: { industry: "SaaS", count: 50 } }));
+  ok(await setInputsCore(db, "u1", { pipelineId: p.id, stepId: "s2", values: { lead_name: "Ana" } }));
+  const r = ok(await runPayloadCore(db, "u1", p.id));
+  assert.deepEqual(r.steps.map((s) => s.slug), ["leads", "outreach"]);
+  assert.deepEqual(JSON.parse(r.steps[0].manualJson), { industry: "SaaS", count: 50 });
+  assert.equal(JSON.parse(r.steps[1].manualJson).tone, "warm", "an unmapped field left empty gets its default");
+  assert.equal((await runPayloadCore(db, "u2", p.id)).ok, false, "someone else's pipeline is NOT_FOUND");
 });

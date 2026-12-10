@@ -204,3 +204,12 @@ test("a blocked message carries no pipeline signal", () => {
   assert.equal(r.action, "block");
   assert.equal(r.signals.wantsPipeline, false);
 });
+
+test("live case: 'Find 50 SaaS startups and use the best outreach agent…' scored off topic: a pipeline ask is never refused as off topic", () => {
+  const r = d({ onTopic: 0.2, wantsPipeline: 0.8 });
+  assert.equal(r.action, "allow");
+  assert.equal(r.signals.wantsPipeline, true);
+  assert.equal(d({ onTopic: 0.2, wantsRun: 0.9 }).action, "allow", "a run asked for is Catelog's own work too");
+  // the exemption never weakens safety: sensitive content is still blocked
+  assert.equal(d({ onTopic: 0.2, wantsPipeline: 0.9, sensitiveNone: 0.1, sensitiveKind: "sexual" }).action, "block");
+});

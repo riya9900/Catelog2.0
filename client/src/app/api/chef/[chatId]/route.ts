@@ -80,7 +80,7 @@ function record(log: TurnLog, event: string, data: Record<string, unknown>) {
     return;
   }
   const kind = event === "reasoning" || event === "reasoning_end" ? "reasoning" : event;
-  if (!["reasoning", "tool", "agents", "skills", "runs", "mode"].includes(kind)) return;
+  if (!["reasoning", "tool", "agents", "skills", "runs", "mode", "pipeline_pick", "pipeline"].includes(kind)) return;
   const i = log.blocks.findIndex((b) => b.kind === kind && b.id === data.id);
   const old = i === -1 ? undefined : log.blocks[i];
   let next: Record<string, unknown>;

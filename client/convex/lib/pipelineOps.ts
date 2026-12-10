@@ -372,3 +372,30 @@ export async function summaryCore(db: PipelineReader, userId: string, pipelineId
   const agents = await db.agentsBySlug(slugsOf(work), { price: true });
   return { ok: true as const, pipeline: describe(p.id, work, agents) };
 }
+
+export type RunStep = { stepId: string; slug: string; mappingsJson: string; manualJson: string };
+
+/**
+ * What a run receives, built on the server from the saved pipeline: typed values with defaults filled in (the same
+ * shape the builder's Run button sends). Refuses a pipeline that can't run yet, saying exactly what is missing, so a
+ * click on Run in the chat never starts a half-filled chain.
+ */
+export async function runPayloadCore(db: PipelineReader, userId: string, pipelineId: string) {
+  const p = await load(db, userId, pipelineId);
+  if ("ok" in p) return p;
+  const work = toWork(p);
+  if (work.steps.length === 0) return fail("EMPTY", "This pipeline has no steps yet.");
+  const agents = await db.agentsBySlug(slugsOf(work));
+  const view = describe(p.id, work, agents);
+  if (!view.ready) {
+    const why = view.steps.filter((s) => !s.available || s.missing.length).map((s) => (s.available ? `${s.name} needs ${s.missing.join(", ")}` : `${s.name} can't run right now`));
+    return fail("NOT_READY", `Not ready to run: ${why.join("; ")}.`);
+  }
+  const steps: RunStep[] = work.steps.map((s) => ({
+    stepId: s.stepId,
+    slug: s.slug,
+    mappingsJson: JSON.stringify(s.mappings),
+    manualJson: JSON.stringify(coerceManual(inputsOf(agents.get(s.slug)), s.mappings, s.manual)),
+  }));
+  return { ok: true as const, name: work.name, steps };
+}

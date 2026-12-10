@@ -1,10 +1,10 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { card, minMicrosOf } from "./pipeline";
 import { latestPlan } from "./runs";
 import { microsToCredits, runQuote } from "../src/lib/agent-display";
-import { applyOpsCore, setInputsCore, summaryCore, type AgentLite, type PipelineDb, type PipelineReader } from "./lib/pipelineOps";
+import { applyOpsCore, runPayloadCore, setInputsCore, summaryCore, type AgentLite, type PipelineDb, type PipelineReader } from "./lib/pipelineOps";
 
 /** Saved pipelines: the definition the builder edits. Runs copy it, so editing never changes a run. */
 
@@ -155,4 +155,10 @@ export const setInputs = mutation({
 export const summary = query({
   args: { pipelineId: v.id("pipelines") },
   handler: async (ctx, { pipelineId }) => summaryCore(await reader(ctx), await me(ctx), pipelineId),
+});
+
+/** The run payload of a saved pipeline, typed on the server. Used by `temporal.startSaved` (the chat's Run button). */
+export const runPayload = internalQuery({
+  args: { pipelineId: v.string(), userId: v.string() },
+  handler: async (ctx, { pipelineId, userId }) => runPayloadCore(await reader(ctx), userId, pipelineId),
 });

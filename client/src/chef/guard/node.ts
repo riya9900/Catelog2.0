@@ -2,6 +2,7 @@ import type { GraphNode } from "@langchain/langgraph";
 import { AIMessage } from "@langchain/core/messages";
 import { ChefGraphState } from "../state";
 import { nextMode, type Mode } from "../mode";
+import { PIPELINE_SKILL, preloadMessages } from "../skills";
 import { askDecisions, DecisionsError } from "./decisions";
 import { promptGuardScore, PromptGuardError } from "./prompt-guard";
 import { GUARD_QUESTIONS, guardInput } from "./questions";
@@ -130,6 +131,18 @@ export const guardNode: GraphNode<typeof ChefGraphState> = async (state) => {
   });
   // sent after the verdict, and only on a change: the UI shows "Cooking mode activated"
   if (modeChanged) store?.emit?.({ t: "mode", id: "mode", mode, from: before });
+
+  // The mode carries the pipeline skill. Entering: the skill is loaded right here (written into the history as a
+  // load_skill exchange, so no extra model call), which binds its tools. Leaving: its tools are put away.
+  const loaded = state.skills ?? [];
+  let skillUpdate: { skills?: string[]; messages?: ReturnType<typeof preloadMessages> } = {};
+  if (modeChanged && mode === "pipeline" && !loaded.includes(PIPELINE_SKILL)) {
+    const callId = `skill-${(store?.turnId ?? String(Date.now())).slice(0, 40)}`;
+    skillUpdate = { skills: [...loaded, PIPELINE_SKILL], messages: preloadMessages(PIPELINE_SKILL, callId) };
+    store?.emit?.({ t: "tool", id: callId, step: 0, name: "load_skill", status: "done", args: { name: PIPELINE_SKILL }, output: "Loaded the pipeline-creation skill.", attempt: 1, maxAttempts: 1, durationMs: 0 });
+  } else if (modeChanged && mode === "chef" && loaded.includes(PIPELINE_SKILL)) {
+    skillUpdate = { skills: loaded.filter((x) => x !== PIPELINE_SKILL) };
+  }
   // Console: the input guardrails result, one line.
   const n = (v: number | null | undefined) => (v === null || v === undefined ? "–" : v > 0 && v < 0.01 ? v.toFixed(3) : String(Math.round(v * 100) / 100));
   const sc = d.scores;
@@ -145,6 +158,7 @@ export const guardNode: GraphNode<typeof ChefGraphState> = async (state) => {
   );
 
   return {
+    ...skillUpdate,
     blocked: d.action === "block",
     blockReason: d.action === "block" ? d.reason : "",
     mode,

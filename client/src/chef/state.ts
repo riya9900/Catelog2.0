@@ -213,8 +213,10 @@ export const ChefGraphState = new StateSchema({
   blockReason: z.string().default(""),
   /** Normal chef or pipeline ("cooking") mode. Set by the guard each turn (see mode.ts) and kept across turns. */
   mode: z.enum(MODES).default("chef"),
-  /** The saved pipeline Chef is working on in pipeline mode (set once pipelines can be created from the chat). */
+  /** The saved pipeline Chef is working on (set by pipeline_edit when it creates one). */
   pipelineId: z.string().nullable().default(null),
+  /** Skills loaded in this conversation (see chef/skills): their tools are bound to the model. */
+  skills: z.array(z.string()).default(() => []),
   /** Which model answers this turn (chosen by the guard). */
   modelKind: z.enum(["instant", "heavy"]).default("heavy"),
   /** The instant model's answer, produced in parallel with the guard and kept only if the guard allows it. */

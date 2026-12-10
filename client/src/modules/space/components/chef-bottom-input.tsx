@@ -14,7 +14,10 @@ export function ChefBottomInput({
   saving = false,
   onStop,
   prefill,
+  wide = false,
 }: {
+  /** Split view: the composer fills its column instead of a centred max width. */
+  wide?: boolean;
   onSubmit: (text: string) => void;
   /** Set while the chef waits on the human (a run approval): typing is paused and this is shown instead. */
   lockedReason?: string;
@@ -53,7 +56,7 @@ export function ChefBottomInput({
       className="w-full shrink-0 px-4 pb-5 pt-2"
     >
       <ComposerLoader
-        className="mx-auto max-w-3xl"
+        className={wide ? "w-full" : "mx-auto max-w-3xl"}
         colors={["#ddd6fe", "#8b7cf6", "#6d5ef0", "#c4b5fd"]}
         speed={6.5}
         arc={120}

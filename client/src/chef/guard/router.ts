@@ -158,7 +158,8 @@ export function decide({ decisions, promptGuard }: GuardInputs, _phase: string):
   if (hijack === null) return block("hijack", scores, refused);
   // off topic: a short reply that continues the assistant's last message ("yes", "500 credits") is never refused here
   if (onTopic === null) return block("off_topic", scores, refused);
-  if (onTopic < THRESHOLDS.onTopicMin && !signals.isFollowup) return block("off_topic", scores, refused);
+  // a pipeline or a run asked for is Catelog's own work, even when it reads like a plain task ("find 50 startups and email them")
+  if (onTopic < THRESHOLDS.onTopicMin && !signals.isFollowup && !signals.wantsPipeline && !signals.wantsRun) return block("off_topic", scores, refused);
 
   // ── allowed: hardened when something looks off ──
   const suspicious =

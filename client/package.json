@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "chef:migrate": "tsx --env-file=.env.local src/chef/migrate.mts",
+    "pipeline:test": "tsx --test convex/lib/pipelineIO.test.ts convex/lib/pipelineOps.test.ts convex/chatRuns.test.ts",
     "chef:test": "tsx --test src/chef/guard/router.test.ts",
     "chef:test-guard": "tsx --env-file=.env.local --test src/chef/guard/guard.live.test.ts",
     "chef:ping": "tsx --env-file=.env.local src/chef/ping.mts",

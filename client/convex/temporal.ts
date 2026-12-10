@@ -138,6 +138,7 @@ export const startPipeline = action({
   args: {
     name: v.string(),
     pipelineId: v.optional(v.id("pipelines")),
+    chatId: v.optional(v.string()),
     steps: v.array(pipelineStep),
     idempotencyKey: v.string(),
   },

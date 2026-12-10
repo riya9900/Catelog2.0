@@ -4,6 +4,7 @@ import type { GuardSignals } from "../guard/router";
 import type { FindAgentsResult } from "./find-agents";
 import type { MyRun } from "./list-my-runs";
 import type { TestFault } from "../testing";
+import type { Mode } from "../mode";
 
 /**
  * Per-request context for tools and agent middleware. The graph is built once per process, but the Convex client
@@ -78,7 +79,9 @@ export type HeavyEvent =
       detail: Record<string, unknown>;
     }
   /** Which model the agent runs on this turn (and when it escalates). */
-  | { t: "agent_model"; model: string; tier: "heavy" | "instant"; complexity: string; step: number };
+  | { t: "agent_model"; model: string; tier: "heavy" | "instant"; complexity: string; step: number }
+  /** Chef changed mode this turn (sent only on a change): the UI shows a badge. */
+  | { t: "mode"; id: string; mode: Mode; from: Mode };
 
 export type ChefRequest = {
   /** Lets the speculative instant model stop the moment the guard says the turn is a task, so the agent starts right away. */
@@ -98,6 +101,8 @@ export type ChefRequest = {
   preGuard?: Promise<import("../guard/node").ClassifierResults>;
   /** Routing signals from the guard's Decisions call. */
   signals?: GuardSignals;
+  /** The mode this turn runs in, set by the guard node. */
+  mode?: Mode;
   /** find_agents on the user's own words, started as soon as the guard says "task"; reused when the model asks the same. */
   speculative?: Promise<FindAgentsResult | null> | null;
   /** Fires when the user presses Stop (the request is aborted). */
@@ -107,7 +112,7 @@ export type ChefRequest = {
   /** Testing mode only: inject tool faults (#timeout, #fail, #failall in the message). */
   testFault?: TestFault;
   /** Per-turn counters: model step number, and the run note fetched once per turn. */
-  turn: { step: number; runNote?: Promise<string>; noReasoning?: boolean; toolCalls?: number; tier?: "heavy" | "instant"; forceHeavy?: boolean; modelErrors?: string[] };
+  turn: { step: number; modeChanged?: boolean; runNote?: Promise<string>; noReasoning?: boolean; toolCalls?: number; tier?: "heavy" | "instant"; forceHeavy?: boolean; modelErrors?: string[] };
 };
 
 export const chefRequest = new AsyncLocalStorage<ChefRequest>();

@@ -26,6 +26,8 @@ import { ModelLogos } from "./agent-card";
 import { openRun } from "./runs/run-store";
 import { ChefMarkdown } from "./chef-markdown";
 import { useTraceOpen } from "./trace-state";
+import { ModeBadge } from "./chef-mode-badge";
+import type { Mode } from "@/chef/mode";
 
 /** Small light-grey dot matrix, used instead of a spinner while the chef works. */
 export function ThinkingMatrix() {
@@ -98,7 +100,9 @@ export type Block =
       groups?: { label?: string; agents: PickAgent[] }[];
     }
   | { kind: "skills"; id: string; step: number; skills: PickSkill[] }
-  | { kind: "runs"; id: string; step: number; runs: RunRow[] };
+  | { kind: "runs"; id: string; step: number; runs: RunRow[] }
+  /** Chef changed mode on this message (sent only on a change). */
+  | { kind: "mode"; id: string; mode: Mode; from: Mode };
 
 type ToolB = Extract<Block, { kind: "tool" }>;
 
@@ -736,8 +740,9 @@ export function ChefBlocks({
   part?: "all" | "process" | "content";
 }) {
   // Within one step the thinking always sits above the tool and the picker, whichever arrived first
-  const rank = (b: Block) => (b.kind === "reasoning" ? 0 : b.kind === "tool" ? 1 : 2);
-  const stepOf = (b: Block) => (b.kind === "reasoning" ? Number(b.id.slice(1)) || 0 : b.step);
+  // the mode badge comes first: it says how the whole turn was understood
+  const rank = (b: Block) => (b.kind === "mode" ? -1 : b.kind === "reasoning" ? 0 : b.kind === "tool" ? 1 : 2);
+  const stepOf = (b: Block) => (b.kind === "mode" ? -1 : b.kind === "reasoning" ? Number(b.id.slice(1)) || 0 : b.step);
   const ordered = mergeAgentBlocks(blocks)
     .map((b, i) => ({ b, i }))
     .sort((x, y) => stepOf(x.b) - stepOf(y.b) || rank(x.b) - rank(y.b) || x.i - y.i)
@@ -771,6 +776,7 @@ export function ChefBlocks({
             </Fragment>
           );
         }
+        if (b.kind === "mode") return <ModeBadge key={`${b.kind}-${b.id}`} mode={b.mode} />;
         if (b.kind === "reasoning") return <ReasoningBlock key={`${b.kind}-${b.id}`} b={b} />;
         if (b.kind === "runs") return <RunsTable key={`${b.kind}-${b.id}`} b={b} />;
         if (b.kind === "skills") return <SkillCards key={`${b.kind}-${b.id}`} b={b} />;

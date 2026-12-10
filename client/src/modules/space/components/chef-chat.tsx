@@ -420,6 +420,10 @@ export function useChefChat(chatId: string | null) {
             const p = payload as Omit<Extract<Block, { kind: "skills" }>, "kind">;
             putBlock({ kind: "skills", ...p });
           }
+          if (event === "mode") {
+            const p = payload as Omit<Extract<Block, { kind: "mode" }>, "kind">;
+            putBlock({ kind: "mode", ...p });
+          }
           if (event === "runs") {
             const p = payload as Omit<Extract<Block, { kind: "runs" }>, "kind">;
             putBlock({ kind: "runs", ...p });

@@ -7,6 +7,8 @@ import { z } from "zod";
 import { api } from "../../../convex/_generated/api";
 import { chefModelId, PendingProposal, shownAgentsChannel, type ShownAgents } from "../state";
 import { HEAVY_SYSTEM_PROMPT } from "./prompt";
+import { MODE_CONFIG } from "./modes";
+import { MODES, type Mode } from "../mode";
 import { CHEF_TOOLS, runTool, TOOL_POLICY, type ToolRun } from "../tools";
 import { chefRequest, toolSignal, type ChefRequest, type HeavyEvent } from "../tools/context";
 import { parseSelection } from "../tools/selection";
@@ -33,12 +35,14 @@ const AgentState = new StateSchema({
   proposal: PendingProposal.nullable().default(null),
   hardened: z.boolean().default(false),
   summary: z.string().default(""),
+  mode: z.enum(MODES).default("chef"),
   shownAgents: shownAgentsChannel(),
 });
 type AgentStateValues = {
   proposal: z.infer<typeof PendingProposal> | null;
   hardened: boolean;
   summary: string;
+  mode?: Mode;
   shownAgents?: ShownAgents;
 };
 
@@ -239,8 +243,9 @@ function shownNote(shown: ShownAgents | undefined): string {
 }
 
 /** Dynamic, per-turn context. Sent AFTER the history so the cached prefix (system prompt, summary, history) stays stable. */
-async function turnNote(req: ChefRequest | undefined, hardened: boolean, shown?: ShownAgents): Promise<string> {
+async function turnNote(req: ChefRequest | undefined, hardened: boolean, shown: ShownAgents | undefined, modeNote: string): Promise<string> {
   const out: string[] = [];
+  if (modeNote) out.push(modeNote);
   const screen = shownNote(shown);
   if (screen) out.push(screen);
   if (req) {
@@ -452,11 +457,14 @@ const streamingModel = createMiddleware({
     if (step === 0) timing?.add("🚀", "start", timing.since("guard"), 5);
     const state = request.state as unknown as AgentStateValues;
 
-    const prefix: BaseMessage[] = [new SystemMessage(HEAVY_SYSTEM_PROMPT)];
+    // the mode picks the prompt, the tools the model may call, and one note for this turn (heavy/modes.ts)
+    const modeCfg = MODE_CONFIG[state.mode ?? "chef"];
+    const tools = modeCfg.tools === "all" ? request.tools : request.tools.filter((t) => modeCfg.tools.includes((t as { name?: string }).name ?? ""));
+    const prefix: BaseMessage[] = [new SystemMessage(modeCfg.prompt)];
     if (state.summary) {
       prefix.push(new SystemMessage(`Summary of the earlier conversation (older messages were compacted away):\n${state.summary}`));
     }
-    const note = await turnNote(store, state.hardened, state.shownAgents);
+    const note = await turnNote(store, state.hardened, state.shownAgents, modeCfg.note({ modeChanged: !!store?.turn.modeChanged }));
     const input = [...prefix, ...window(request.messages), ...(note ? [new SystemMessage(note)] : [])];
     // 📋 building the context (summary, run note from Convex, history window)
     if (step === 0) timing?.add("📋", "ctx", performance.now() - tEnter, 5);
@@ -489,7 +497,7 @@ const streamingModel = createMiddleware({
       let callArgs = "";
       let planSent = 0;
       try {
-        const model = heavyModel(tier === "instant" ? !store?.turn.noReasoning : useReasoning, tier).bindTools(request.tools);
+        const model = heavyModel(tier === "instant" ? !store?.turn.noReasoning : useReasoning, tier).bindTools(tools);
         const tReq = performance.now();
         const stream = await model.stream(input, { signal: store?.signal });
         let gotFirst = false;

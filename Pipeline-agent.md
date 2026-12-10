@@ -9,11 +9,10 @@ Chef builds, edits, runs and stops agent pipelines from the chat. Build it **one
 **Chef doesn't hand the job to a separate subagent. Chef switches mode.**
 
 - The heavy agent's state gets `mode: "chef" | "pipeline"` and `pipelineId`.
-- In normal mode Chef gets one extra tool, `build_pipeline(goal)`. It switches to `mode = "pipeline"` (a `Command` update plus a `ToolMessage`).
-- A `pipelineMode` middleware (`wrapModelCall`) reads the mode:
-  - `chef` → Chef prompt and Chef tools.
-  - `pipeline` → pipeline prompt, the six `pipeline_*` tools, and a short "current pipeline" note.
-- `pipeline_done` switches back to `chef`.
+- **The switch is decided by code, not by a tool.** The guard already asks one typed Decisions call per message; it now also answers `wants_pipeline` and `ends_pipeline`, and `nextMode()` (`chef/mode.ts`) turns them into the mode. No extra model round-trip, and the model can't flip the mode by itself. The mode is sticky: once in pipeline mode, edits and short replies stay in it until the user clearly leaves.
+- The model middleware reads the mode from `MODE_CONFIG` (`chef/heavy/modes.ts`):
+  - `chef` → Chef prompt and all Chef tools.
+  - `pipeline` → pipeline prompt, a read-only tool list (the six `pipeline_*` tools are added in Phase 3), and a short per-turn note.
 - **The pipeline lives in Convex (`pipelines` table)**, the same document the builder page edits. Graph state holds only its id.
 - **Runs use the server pipeline we already built:** `temporal.startPipeline` and `pipelineRuns.cancel` (Temporal parent workflow, one credit hold, per-step charge).
 - **Only the user's click on Run spends credits.** Chef can build, edit and stop, but never start a run.
@@ -73,12 +72,12 @@ Rules for every tool: names not ids, short replies, errors that say what to fix,
 - **Check:** unit tests for add/remove/move, auto-connect, missing fields, ownership.
 
 ### Phase 2: Chef mode switch
-- [ ] State: `mode`, `pipelineId`.
-- [ ] `build_pipeline` tool (switch to pipeline mode) and `pipeline_done` (switch back).
-- [ ] `pipelineMode` middleware: prompt, tools and the "current pipeline" note per mode.
-- [ ] Pipeline prompt: when to search, when to ask (at most one question per turn, only for required fields), never invent agents, never say a run started.
-- [ ] Trace event `{t: "mode", mode}` for the badge.
-- **Check:** the 8 tests below switch mode correctly (switch only, tools can be stubs).
+- [x] State: `mode`, `pipelineId`.
+- [x] Switch by the guard (`wants_pipeline`, `ends_pipeline`, `nextMode`), not by `build_pipeline` / `pipeline_done` tools.
+- [x] `MODE_CONFIG`: prompt, tools and the per-turn note per mode, read by the model middleware.
+- [x] Pipeline prompt: when to search, when to ask (at most one question per turn, only for required fields), never invent agents, never say a pipeline was created or a run started.
+- [x] Trace event `{t: "mode", mode}` and the "Cooking mode activated" badge.
+- **Check:** `pnpm chef:test` (offline logic) and `pnpm chef:test-mode` (live: the 8 prompts, must-not-switch cases, in-mode edits, exits). The live run needs the API keys.
 
 ### Phase 3: Pipeline tools
 - [ ] The six tools in their own file, plus timeouts and retries in `TOOL_POLICY`.
@@ -131,4 +130,4 @@ Expected for every test: **switches to Cooking mode**, searches one role per ste
 - "Run it" → Run button shown, nothing starts.
 - "Stop it" (while running) → `pipeline_stop`.
 - "What did it find?" (after a run) → `pipeline_results` + a summary.
-- "Thanks, that's all" → `pipeline_done`, badge shows "Back to Chef".
+- "Thanks, that's all" / "exit pipeline mode" → `ends_pipeline`, a quiet "Back to normal chat" line shows.
